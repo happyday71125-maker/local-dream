@@ -322,11 +322,11 @@ jobs:
 
       - name: Rebuild libdit_engine.so with Snapdragon Hexagon Toolchain
         run: |
-          docker run --rm -v "$PWD:/work" -w /work ghcr.io/snapdragon-toolchain/arm64-android bash -lc '
+          docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work ghcr.io/snapdragon-toolchain/arm64-android:v0.8 bash -lc '
             set -e
             git config --global --add safe.directory "*"
             export HEXAGON_SDK_ROOT="${HEXAGON_SDK_ROOT:-$(find /opt -maxdepth 3 -type d -iname "*hexagon*" | head -n 1)}"
-            export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$(find /opt -maxdepth 3 -type d -iname "*ndk*" | head -n 1)}"
+            export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-${ANDROID_NDK:-$(find /opt / -maxdepth 4 -type d -iname "*ndk*" 2>/dev/null | head -n 1)}}"
             echo "HEXAGON_SDK_ROOT=$HEXAGON_SDK_ROOT ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
             cd app/src/main/cpp/dit
             if ! find "$HEXAGON_SDK_ROOT" -maxdepth 4 -name "*toolv21*" | grep -q .; then
