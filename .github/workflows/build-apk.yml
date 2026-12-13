@@ -16,7 +16,7 @@ jobs:
           ref: v3.0.0-alpha.8
           submodules: recursive
 
-      - name: Download prebuilt QNN & core libraries from v3.0.0-alpha.8 APK
+      - name: Download prebuilt QNN and core libraries
         run: |
           curl -fsSL -o release.apk "https://github.com/xororz/local-dream/releases/download/v3.0.0-alpha.8/LocalDream_armv8a_3.0.0-alpha.8.apk"
           mkdir -p /tmp/apk_extract app/src/main/jniLibs/arm64-v8a app/src/main/assets/qnnlibs app/src/main/assets/ditlibs
@@ -29,296 +29,301 @@ jobs:
       - name: Apply Y700 Gen 3 16GB RAM DiT fixes
         run: |
           python3 - << 'PYEOF'
-          import pathlib
+          import pathlib, textwrap
 
           def replace_once(path_str, old, new):
               p = pathlib.Path(path_str)
               txt = p.read_text(encoding="utf-8")
-              assert txt.count(old) == 1, f"{path_str}: match count {txt.count(old)}"
+              cnt = txt.count(old)
+              assert cnt == 1, f"{path_str}: expected 1 match, got {cnt}"
               p.write_text(txt.replace(old, new, 1), encoding="utf-8")
 
-          # 1. DitEngine.cpp: enforce all=disk, disable_prefetch, and 512px+ VAE tiling when LOCALDREAM_DIT_LOWRAM=1
           replace_once(
               "app/src/main/cpp/dit/DitEngine.cpp",
-              """  sd_params.disable_prefetch = false;
-  if (params->backend && params->backend[0]) sd_params.backend = params->backend;
-  if (params->params_backend && params->params_backend[0])
-    sd_params.params_backend = params->params_backend;""",
-              """  const char *lowram_env = std::getenv("LOCALDREAM_DIT_LOWRAM");
-  const bool dit_lowram =
-      lowram_env && (std::strcmp(lowram_env, "1") == 0 || std::strcmp(lowram_env, "true") == 0);
-  sd_params.disable_prefetch = dit_lowram;
-  if (params->backend && params->backend[0]) sd_params.backend = params->backend;
-  if (dit_lowram) {
-    sd_params.params_backend = "all=disk";
-  } else if (params->params_backend && params->params_backend[0]) {
-    sd_params.params_backend = params->params_backend;
-  }""",
-          )
-          replace_once(
-              "app/src/main/cpp/dit/DitEngine.cpp",
-              """  if (params->vae_tile_size > 0) {
-    gen.vae_tiling_params.enabled = true;
-    gen.vae_tiling_params.tile_size_x = params->vae_tile_size;
-    gen.vae_tiling_params.tile_size_y = params->vae_tile_size;
-    gen.vae_tiling_params.target_overlap = params->vae_tile_overlap;
-  }""",
-              """  const char *lowram_gen_env = std::getenv("LOCALDREAM_DIT_LOWRAM");
-  const bool dit_lowram_gen =
-      lowram_gen_env &&
-      (std::strcmp(lowram_gen_env, "1") == 0 || std::strcmp(lowram_gen_env, "true") == 0);
-  if (params->vae_tile_size > 0) {
-    gen.vae_tiling_params.enabled = true;
-    gen.vae_tiling_params.tile_size_x = params->vae_tile_size;
-    gen.vae_tiling_params.tile_size_y = params->vae_tile_size;
-    gen.vae_tiling_params.target_overlap = params->vae_tile_overlap;
-  } else if (dit_lowram_gen && static_cast<long>(params->width) * params->height > 512L * 512L) {
-    gen.vae_tiling_params.enabled = true;
-    gen.vae_tiling_params.tile_size_x = 64;
-    gen.vae_tiling_params.tile_size_y = 64;
-    gen.vae_tiling_params.target_overlap = 0.25f;
-  }""",
+              '  sd_params.disable_prefetch = false;\n'
+              '  if (params->backend && params->backend[0]) sd_params.backend = params->backend;\n'
+              '  if (params->params_backend && params->params_backend[0])\n'
+              '    sd_params.params_backend = params->params_backend;',
+              '  const char *lowram_env = std::getenv("LOCALDREAM_DIT_LOWRAM");\n'
+              '  const bool dit_lowram =\n'
+              '      lowram_env && (std::strcmp(lowram_env, "1") == 0 || std::strcmp(lowram_env, "true") == 0);\n'
+              '  sd_params.disable_prefetch = dit_lowram;\n'
+              '  if (params->backend && params->backend[0]) sd_params.backend = params->backend;\n'
+              '  if (dit_lowram) {\n'
+              '    sd_params.params_backend = "all=disk";\n'
+              '  } else if (params->params_backend && params->params_backend[0]) {\n'
+              '    sd_params.params_backend = params->params_backend;\n'
+              '  }',
           )
 
-          # 2. DitEngine.kt: SM8650-AB regex + 16GB/ConvRot low-RAM default
+          replace_once(
+              "app/src/main/cpp/dit/DitEngine.cpp",
+              '  if (params->vae_tile_size > 0) {\n'
+              '    gen.vae_tiling_params.enabled = true;\n'
+              '    gen.vae_tiling_params.tile_size_x = params->vae_tile_size;\n'
+              '    gen.vae_tiling_params.tile_size_y = params->vae_tile_size;\n'
+              '    gen.vae_tiling_params.target_overlap = params->vae_tile_overlap;\n'
+              '  }',
+              '  const char *lowram_gen_env = std::getenv("LOCALDREAM_DIT_LOWRAM");\n'
+              '  const bool dit_lowram_gen =\n'
+              '      lowram_gen_env &&\n'
+              '      (std::strcmp(lowram_gen_env, "1") == 0 || std::strcmp(lowram_gen_env, "true") == 0);\n'
+              '  if (params->vae_tile_size > 0) {\n'
+              '    gen.vae_tiling_params.enabled = true;\n'
+              '    gen.vae_tiling_params.tile_size_x = params->vae_tile_size;\n'
+              '    gen.vae_tiling_params.tile_size_y = params->vae_tile_size;\n'
+              '    gen.vae_tiling_params.target_overlap = params->vae_tile_overlap;\n'
+              '  } else if (dit_lowram_gen && static_cast<long>(params->width) * params->height > 512L * 512L) {\n'
+              '    gen.vae_tiling_params.enabled = true;\n'
+              '    gen.vae_tiling_params.tile_size_x = 64;\n'
+              '    gen.vae_tiling_params.tile_size_y = 64;\n'
+              '    gen.vae_tiling_params.target_overlap = 0.25f;\n'
+              '  }',
+          )
+
           pathlib.Path("app/src/main/java/io/github/xororz/localdream/data/DitEngine.kt").write_text(
-              '''package io.github.xororz.localdream.data
+              textwrap.dedent("""\
+                  package io.github.xororz.localdream.data
 
-          import android.app.ActivityManager
-          import android.content.Context
-          import android.os.Build
-          import java.io.File
+                  import android.app.ActivityManager
+                  import android.content.Context
+                  import android.os.Build
+                  import java.io.File
 
-          object DitEngine {
-              const val ENGINE_LIB = "libdit_engine.so"
-              const val CONVROT_DIT = "dit-convrot.safetensors"
+                  object DitEngine {
+                      const val ENGINE_LIB = "libdit_engine.so"
+                      const val CONVROT_DIT = "dit-convrot.safetensors"
 
-              private const val FIRST_SUPPORTED_PART_NUMBER = 8550
-              private const val FIRST_V79_PART_NUMBER = 8750
-              private const val LOW_RAM_THRESHOLD_BYTES = 18L * 1024L * 1024L * 1024L
-              private val SM_PART_REGEX = Regex("SM(\\\\d{4})")
+                      private const val FIRST_SUPPORTED_PART_NUMBER = 8550
+                      private const val FIRST_V79_PART_NUMBER = 8750
+                      private const val LOW_RAM_THRESHOLD_BYTES = 18L * 1024L * 1024L * 1024L
+                      private val SM_PART_REGEX = Regex("SM(\\\\d{4})")
 
-              private fun partNumber(): Int {
-                  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0
-                  val soc = Build.SOC_MODEL.uppercase()
-                  val match = SM_PART_REGEX.find(soc) ?: return 0
-                  return match.groupValues[1].toIntOrNull() ?: 0
-              }
+                      private fun partNumber(): Int {
+                          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0
+                          val soc = Build.SOC_MODEL.uppercase()
+                          val match = SM_PART_REGEX.find(soc) ?: return 0
+                          return match.groupValues[1].toIntOrNull() ?: 0
+                      }
 
-              fun isSupportedDevice(): Boolean = partNumber() >= FIRST_SUPPORTED_PART_NUMBER
+                      fun isSupportedDevice(): Boolean = partNumber() >= FIRST_SUPPORTED_PART_NUMBER
 
-              fun usesConvRotWeights(): Boolean = partNumber() in FIRST_SUPPORTED_PART_NUMBER until FIRST_V79_PART_NUMBER
+                      fun usesConvRotWeights(): Boolean = partNumber() in FIRST_SUPPORTED_PART_NUMBER until FIRST_V79_PART_NUMBER
 
-              fun isLowRamDefaultDevice(context: Context): Boolean {
-                  if (usesConvRotWeights()) return true
-                  val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-                      ?: return true
-                  val memInfo = ActivityManager.MemoryInfo()
-                  am.getMemoryInfo(memInfo)
-                  return memInfo.totalMem <= LOW_RAM_THRESHOLD_BYTES
-              }
+                      fun isLowRamDefaultDevice(context: Context): Boolean {
+                          if (usesConvRotWeights()) return true
+                          val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+                              ?: return true
+                          val memInfo = ActivityManager.MemoryInfo()
+                          am.getMemoryInfo(memInfo)
+                          return memInfo.totalMem <= LOW_RAM_THRESHOLD_BYTES
+                      }
 
-              fun dir(context: Context): File = File(context.applicationInfo.nativeLibraryDir)
+                      fun dir(context: Context): File = File(context.applicationInfo.nativeLibraryDir)
 
-              fun isInstalled(context: Context): Boolean = File(dir(context), ENGINE_LIB).exists()
-          }
-          '''.replace("          ", ""),
+                      fun isInstalled(context: Context): Boolean = File(dir(context), ENGINE_LIB).exists()
+                  }
+              """),
               encoding="utf-8",
           )
 
-          # 3. Model.kt: normalize SM8650-AB
           replace_once(
               "app/src/main/java/io/github/xororz/localdream/data/Model.kt",
-              """private fun getDeviceSoc(): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-              Build.SOC_MODEL
-          } else {
-              "CPU"
-          }""".replace("          ", ""),
-              """private val QUALCOMM_SOC_REGEX = Regex("(SM\\\\d{4}P?|QCS\\\\d{4}|QCM\\\\d{4})")
-
-          private fun getDeviceSoc(): String {
-              if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "CPU"
-              val raw = Build.SOC_MODEL.trim().uppercase()
-              return QUALCOMM_SOC_REGEX.find(raw)?.value ?: raw
-          }""".replace("          ", ""),
+              'private fun getDeviceSoc(): String = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {\n'
+              '    Build.SOC_MODEL\n'
+              '} else {\n'
+              '    "CPU"\n'
+              '}',
+              'private val QUALCOMM_SOC_REGEX = Regex("(SM\\\\d{4}P?|QCS\\\\d{4}|QCM\\\\d{4})")\n\n'
+              'private fun getDeviceSoc(): String {\n'
+              '    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return "CPU"\n'
+              '    val raw = Build.SOC_MODEL.trim().uppercase()\n'
+              '    return QUALCOMM_SOC_REGEX.find(raw)?.value ?: raw\n'
+              '}',
           )
 
-          # 4. BackendService.kt: pass LOCALDREAM_DIT_LOWRAM=1
           replace_once(
               "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
-              """    private data class BackendConfig(
-                  val modelId: String,
-                  val backendType: String,
-                  val width: Int,
-                  val height: Int,
-                  val listenOnAll: Boolean,
-              )""".replace("          ", ""),
-              """    private data class BackendConfig(
-                  val modelId: String,
-                  val backendType: String,
-                  val width: Int,
-                  val height: Int,
-                  val listenOnAll: Boolean,
-                  val ditLowRam: Boolean = false,
-              )""".replace("          ", ""),
-          )
-          replace_once(
-              "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
-              """        val listenOnAll = getSharedPreferences("app_prefs", MODE_PRIVATE)
-                      .getBoolean("listen_on_all_addresses", false) ||
-                      RemoteHostService.isRunning.value
-                  return BackendConfig(modelId, backendType, width, height, listenOnAll)""".replace("          ", ""),
-              """        val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
-                  val listenOnAll = prefs.getBoolean("listen_on_all_addresses", false) ||
-                      RemoteHostService.isRunning.value
-                  val ditLowRam = if (isDitBackend(backendType)) {
-                      prefs.getBoolean("dit_lowram", DitEngine.isLowRamDefaultDevice(this))
-                  } else {
-                      false
-                  }
-                  return BackendConfig(modelId, backendType, width, height, listenOnAll, ditLowRam)""".replace("          ", ""),
-          )
-          replace_once(
-              "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
-              """                env["ADSP_LIBRARY_PATH"] = dspPath
-                          env["DSP_LIBRARY_PATH"] = dspPath""".replace("          ", ""),
-              """                env["ADSP_LIBRARY_PATH"] = dspPath
-                          env["DSP_LIBRARY_PATH"] = dspPath
-                          if (config.ditLowRam) {
-                              env["LOCALDREAM_DIT_LOWRAM"] = "1"
-                          }""".replace("          ", ""),
+              '    private data class BackendConfig(\n'
+              '        val modelId: String,\n'
+              '        val backendType: String,\n'
+              '        val width: Int,\n'
+              '        val height: Int,\n'
+              '        val listenOnAll: Boolean,\n'
+              '    )',
+              '    private data class BackendConfig(\n'
+              '        val modelId: String,\n'
+              '        val backendType: String,\n'
+              '        val width: Int,\n'
+              '        val height: Int,\n'
+              '        val listenOnAll: Boolean,\n'
+              '        val ditLowRam: Boolean = false,\n'
+              '    )',
           )
 
-          # 5. ModelListScreen.kt & strings
+          replace_once(
+              "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
+              '        val listenOnAll = getSharedPreferences("app_prefs", MODE_PRIVATE)\n'
+              '            .getBoolean("listen_on_all_addresses", false) ||\n'
+              '            RemoteHostService.isRunning.value\n'
+              '        return BackendConfig(modelId, backendType, width, height, listenOnAll)',
+              '        val prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)\n'
+              '        val listenOnAll = prefs.getBoolean("listen_on_all_addresses", false) ||\n'
+              '            RemoteHostService.isRunning.value\n'
+              '        val ditLowRam = if (isDitBackend(backendType)) {\n'
+              '            prefs.getBoolean("dit_lowram", DitEngine.isLowRamDefaultDevice(this))\n'
+              '        } else {\n'
+              '            false\n'
+              '        }\n'
+              '        return BackendConfig(modelId, backendType, width, height, listenOnAll, ditLowRam)',
+          )
+
+          replace_once(
+              "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
+              '                env["ADSP_LIBRARY_PATH"] = dspPath\n'
+              '                env["DSP_LIBRARY_PATH"] = dspPath',
+              '                env["ADSP_LIBRARY_PATH"] = dspPath\n'
+              '                env["DSP_LIBRARY_PATH"] = dspPath\n'
+              '                if (config.ditLowRam) {\n'
+              '                    env["LOCALDREAM_DIT_LOWRAM"] = "1"\n'
+              '                }',
+          )
+
           replace_once(
               "app/src/main/java/io/github/xororz/localdream/ui/screens/ModelListScreen.kt",
-              """                                var animaSeqDit by remember {
-                                              mutableStateOf(
-                                                  preferences.getBoolean("anima_seq_dit", false),
-                                              )
-                                          }""".replace("          ", ""),
-              """                                var animaSeqDit by remember {
-                                              mutableStateOf(
-                                                  preferences.getBoolean("anima_seq_dit", false),
-                                              )
-                                          }
-                                          var ditLowRam by remember {
-                                              val defaultDitLowRam = DitEngine.isLowRamDefaultDevice(context)
-                                              mutableStateOf(
-                                                  preferences.getBoolean("dit_lowram", defaultDitLowRam).also {
-                                                      if (!preferences.contains("dit_lowram")) {
-                                                          preferences.edit {
-                                                              putBoolean("dit_lowram", defaultDitLowRam)
-                                                          }
-                                                      }
-                                                  },
-                                              )
-                                          }""".replace("          ", ""),
+              '                                var animaSeqDit by remember {\n'
+              '                                    mutableStateOf(\n'
+              '                                        preferences.getBoolean("anima_seq_dit", false),\n'
+              '                                    )\n'
+              '                                }',
+              '                                var animaSeqDit by remember {\n'
+              '                                    mutableStateOf(\n'
+              '                                        preferences.getBoolean("anima_seq_dit", false),\n'
+              '                                    )\n'
+              '                                }\n'
+              '                                var ditLowRam by remember {\n'
+              '                                    val defaultDitLowRam = DitEngine.isLowRamDefaultDevice(context)\n'
+              '                                    mutableStateOf(\n'
+              '                                        preferences.getBoolean("dit_lowram", defaultDitLowRam).also {\n'
+              '                                            if (!preferences.contains("dit_lowram")) {\n'
+              '                                                preferences.edit {\n'
+              '                                                    putBoolean("dit_lowram", defaultDitLowRam)\n'
+              '                                                }\n'
+              '                                            }\n'
+              '                                        },\n'
+              '                                    )\n'
+              '                                }',
           )
+
           replace_once(
               "app/src/main/java/io/github/xororz/localdream/ui/screens/ModelListScreen.kt",
-              """                                        SwitchSettingRow(
-                                                      title = stringResource(R.string.anima_seq_dit),
-                                                      description = stringResource(R.string.anima_seq_dit_hint),
-                                                      checked = animaSeqDit,
-                                                      onCheckedChange = {
-                                                          animaSeqDit = it
-                                                          preferences.edit {
-                                                              putBoolean("anima_seq_dit", it)
-                                                          }
-                                                      },
-                                                  )
-                                              }
-                                          }""".replace("          ", ""),
-              """                                        SwitchSettingRow(
-                                                      title = stringResource(R.string.anima_seq_dit),
-                                                      description = stringResource(R.string.anima_seq_dit_hint),
-                                                      checked = animaSeqDit,
-                                                      onCheckedChange = {
-                                                          animaSeqDit = it
-                                                          preferences.edit {
-                                                              putBoolean("anima_seq_dit", it)
-                                                          }
-                                                      },
-                                                  )
-                                              }
-                                          }
-                                          HorizontalDivider(
-                                              modifier = Modifier.padding(horizontal = 16.dp),
-                                          )
-                                          SwitchSettingRow(
-                                              title = stringResource(R.string.dit_lowram),
-                                              description = stringResource(R.string.dit_lowram_hint),
-                                              checked = ditLowRam,
-                                              onCheckedChange = {
-                                                  ditLowRam = it
-                                                  preferences.edit { putBoolean("dit_lowram", it) }
-                                              },
-                                          )""".replace("          ", ""),
+              '                                        SwitchSettingRow(\n'
+              '                                            title = stringResource(R.string.anima_seq_dit),\n'
+              '                                            description = stringResource(R.string.anima_seq_dit_hint),\n'
+              '                                            checked = animaSeqDit,\n'
+              '                                            onCheckedChange = {\n'
+              '                                                animaSeqDit = it\n'
+              '                                                preferences.edit {\n'
+              '                                                    putBoolean("anima_seq_dit", it)\n'
+              '                                                }\n'
+              '                                            },\n'
+              '                                        )\n'
+              '                                    }\n'
+              '                                }',
+              '                                        SwitchSettingRow(\n'
+              '                                            title = stringResource(R.string.anima_seq_dit),\n'
+              '                                            description = stringResource(R.string.anima_seq_dit_hint),\n'
+              '                                            checked = animaSeqDit,\n'
+              '                                            onCheckedChange = {\n'
+              '                                                animaSeqDit = it\n'
+              '                                                preferences.edit {\n'
+              '                                                    putBoolean("anima_seq_dit", it)\n'
+              '                                                }\n'
+              '                                            },\n'
+              '                                        )\n'
+              '                                    }\n'
+              '                                }\n'
+              '                                HorizontalDivider(\n'
+              '                                    modifier = Modifier.padding(horizontal = 16.dp),\n'
+              '                                )\n'
+              '                                SwitchSettingRow(\n'
+              '                                    title = stringResource(R.string.dit_lowram),\n'
+              '                                    description = stringResource(R.string.dit_lowram_hint),\n'
+              '                                    checked = ditLowRam,\n'
+              '                                    onCheckedChange = {\n'
+              '                                        ditLowRam = it\n'
+              '                                        preferences.edit { putBoolean("dit_lowram", it) }\n'
+              '                                    },\n'
+              '                                )',
           )
-          for path_str, old_s, new_s in [
-              (
-                  "app/src/main/res/values/strings.xml",
-                  '<string name="anima_seq_dit_hint">Only with Anima low RAM mode: never keep both DiT halves in memory at the same time. Enable this if you have 12GB RAM but Anima low RAM mode still cannot run. Slower per step.</string>',
-                  '<string name="anima_seq_dit_hint">Only with Anima low RAM mode: never keep both DiT halves in memory at the same time. Enable this if you have 12GB RAM but Anima low RAM mode still cannot run. Slower per step.</string>\n    <string name="dit_lowram">DiT low RAM mode</string>\n    <string name="dit_lowram_hint">Stream all DiT components from disk, disable prefetch, and tile VAE above 512px. Recommended on 16GB RAM / Snapdragon 8 Gen 3 devices.</string>',
-              ),
-              (
-                  "app/src/main/res/values-ko/strings.xml",
-                  '<string name="anima_seq_dit_hint">Anima 저메모리 모드에서만 적용: DiT의 두 부분을 동시에 메모리에 두지 않습니다. RAM이 12GB인데도 Anima 저메모리 모드가 실행되지 않으면 활성화하세요. 스텝마다 느려집니다.</string>',
-                  '<string name="anima_seq_dit_hint">Anima 저메모리 모드에서만 적용: DiT의 두 부분을 동시에 메모리에 두지 않습니다. RAM이 12GB인데도 Anima 저메모리 모드가 실행되지 않으면 활성화하세요. 스텝마다 느려집니다.</string>\n    <string name="dit_lowram">DiT 저메모리 모드</string>\n    <string name="dit_lowram_hint">DiT 모델 전용: 전체 디스크 스트리밍(all=disk), 프리페치 비활성화, 512px 초과 VAE 타일링을 적용합니다. 16GB RAM / 스냅드래곤 8 Gen 3(Y700 3세대) 권장.</string>',
-              ),
-          ]:
-              replace_once(path_str, old_s, new_s)
 
-          # 6. app/build.gradle.kts: versionCode 75 + debug keystore signing
+          replace_once(
+              "app/src/main/res/values/strings.xml",
+              '<string name="anima_seq_dit_hint">Only with Anima low RAM mode: never keep both DiT halves in memory at the same time. Enable this if you have 12GB RAM but Anima low RAM mode still cannot run. Slower per step.</string>',
+              '<string name="anima_seq_dit_hint">Only with Anima low RAM mode: never keep both DiT halves in memory at the same time. Enable this if you have 12GB RAM but Anima low RAM mode still cannot run. Slower per step.</string>\n'
+              '    <string name="dit_lowram">DiT low RAM mode</string>\n'
+              '    <string name="dit_lowram_hint">Stream all DiT components from disk, disable prefetch, and tile VAE above 512px. Recommended on 16GB RAM / Snapdragon 8 Gen 3 devices.</string>',
+          )
+
+          replace_once(
+              "app/src/main/res/values-ko/strings.xml",
+              '<string name="anima_seq_dit_hint">Anima 저메모리 모드에서만 적용: DiT의 두 부분을 동시에 메모리에 두지 않습니다. RAM이 12GB인데도 Anima 저메모리 모드가 실행되지 않으면 활성화하세요. 스텝마다 느려집니다.</string>',
+              '<string name="anima_seq_dit_hint">Anima 저메모리 모드에서만 적용: DiT의 두 부분을 동시에 메모리에 두지 않습니다. RAM이 12GB인데도 Anima 저메모리 모드가 실행되지 않으면 활성화하세요. 스텝마다 느려집니다.</string>\n'
+              '    <string name="dit_lowram">DiT 저메모리 모드</string>\n'
+              '    <string name="dit_lowram_hint">DiT 모델 전용: 전체 디스크 스트리밍(all=disk), 프리페치 비활성화, 512px 초과 VAE 타일링을 적용합니다. 16GB RAM / 스냅드래곤 8 Gen 3(Y700 3세대) 권장.</string>',
+          )
+
           replace_once(
               "app/build.gradle.kts",
               '        versionCode = 74\n        versionName = "3.0.0-alpha.8"',
               '        versionCode = 75\n        versionName = "3.0.0-alpha.8-y700-fix.1"',
           )
+
           replace_once(
               "app/build.gradle.kts",
-              """    signingConfigs {
-                  create("release") {
-                      storeFile = file(project.findProperty("RELEASE_STORE_FILE") as String? ?: "keystore.jks")
-                      storePassword = project.findProperty("RELEASE_STORE_PASSWORD") as String?
-                      keyAlias = project.findProperty("RELEASE_KEY_ALIAS") as String?
-                      keyPassword = project.findProperty("RELEASE_KEY_PASSWORD") as String?
-                  }
-              }""".replace("          ", ""),
-              """    signingConfigs {
-                  getByName("debug") {
-                      storeFile = file("debug.keystore")
-                      storePassword = "android"
-                      keyAlias = "androiddebugkey"
-                      keyPassword = "android"
-                  }
-                  create("release") {
-                      storeFile = file(project.findProperty("RELEASE_STORE_FILE") as String? ?: "debug.keystore")
-                      storePassword = project.findProperty("RELEASE_STORE_PASSWORD") as String? ?: "android"
-                      keyAlias = "androiddebugkey"
-                      keyPassword = "android"
-                  }
-              }""".replace("          ", ""),
+              '    signingConfigs {\n'
+              '        create("release") {\n'
+              '            storeFile = file(project.findProperty("RELEASE_STORE_FILE") as String? ?: "keystore.jks")\n'
+              '            storePassword = project.findProperty("RELEASE_STORE_PASSWORD") as String?\n'
+              '            keyAlias = project.findProperty("RELEASE_KEY_ALIAS") as String?\n'
+              '            keyPassword = project.findProperty("RELEASE_KEY_PASSWORD") as String?\n'
+              '        }\n'
+              '    }',
+              '    signingConfigs {\n'
+              '        getByName("debug") {\n'
+              '            storeFile = file("debug.keystore")\n'
+              '            storePassword = "android"\n'
+              '            keyAlias = "androiddebugkey"\n'
+              '            keyPassword = "android"\n'
+              '        }\n'
+              '        create("release") {\n'
+              '            storeFile = file(project.findProperty("RELEASE_STORE_FILE") as String? ?: "debug.keystore")\n'
+              '            storePassword = project.findProperty("RELEASE_STORE_PASSWORD") as String? ?: "android"\n'
+              '            keyAlias = project.findProperty("RELEASE_KEY_ALIAS") as String? ?: "androiddebugkey"\n'
+              '            keyPassword = project.findProperty("RELEASE_KEY_PASSWORD") as String? ?: "android"\n'
+              '        }\n'
+              '    }',
           )
+
           replace_once(
               "app/build.gradle.kts",
-              """        debug {
-                      signingConfig = signingConfigs.getByName("release")
-                  }""".replace("          ", ""),
-              """        debug {
-                      signingConfig = signingConfigs.getByName("debug")
-                  }""".replace("          ", ""),
+              '        debug {\n'
+              '            signingConfig = signingConfigs.getByName("release")\n'
+              '        }',
+              '        debug {\n'
+              '            signingConfig = signingConfigs.getByName("debug")\n'
+              '        }',
           )
-          print("Patched successfully")
+          print("PATCH_OK")
           PYEOF
 
       - name: Rebuild libdit_engine.so with Snapdragon Hexagon Toolchain
         run: |
           docker run --rm -v "$PWD:/work" -w /work ghcr.io/snapdragon-toolchain/arm64-android bash -lc '
             set -e
-            export HEXAGON_SDK_ROOT=$(find /opt -maxdepth 3 -type d -name "hexagon*" | head -n 1)
-            export ANDROID_NDK_ROOT=$(find /opt -maxdepth 3 -type d -name "*ndk*" | head -n 1)
+            git config --global --add safe.directory "*"
+            export HEXAGON_SDK_ROOT="${HEXAGON_SDK_ROOT:-$(find /opt -maxdepth 3 -type d -iname "*hexagon*" | head -n 1)}"
+            export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$(find /opt -maxdepth 3 -type d -iname "*ndk*" | head -n 1)}"
             echo "HEXAGON_SDK_ROOT=$HEXAGON_SDK_ROOT ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
             bash app/src/main/cpp/dit/build.sh
           '
@@ -342,7 +347,9 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
 
       - name: Build Debug APK
-        run: gradle assembleBasicDebug --stacktrace
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleBasicDebug --stacktrace
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
