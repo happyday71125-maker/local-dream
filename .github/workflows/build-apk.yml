@@ -354,9 +354,10 @@ jobs:
           keytool -genkey -v -keystore app/debug.keystore -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
             -validity 10000 -dname "CN=LocalDream Debug,O=LocalDream,C=KR"
-
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Clean temporary build files and accept Android SDK licenses
+        run: |
+        rm -rf release.apk /tmp/apk_extract app/src/main/cpp/dit/build
+        yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v3
