@@ -29,8 +29,10 @@ jobs:
           cp -r /tmp/apk_extract/assets/qnnlibs/* app/src/main/assets/qnnlibs/
           cp -r /tmp/apk_extract/assets/ditlibs/* app/src/main/assets/ditlibs/
 
-      - name: Apply Y700 Gen 3 16GB RAM DiT fixes
+      - name: Apply Hexagon v75 GroupNorm, HTP auto-budget, Qwen2.1 graph-cut, and Y700 Gen 3 fixes
         run: |
+          git -C app/src/main/cpp/3rdparty/stable-diffusion.cpp apply "$PWD/app/src/main/cpp/dit/stable-diffusion.cpp.patch"
+          git -C app/src/main/cpp/3rdparty/stable-diffusion.cpp/ggml apply "$PWD/app/src/main/cpp/dit/ggml.patch"
           python3 - << 'PYEOF'
           import pathlib, textwrap
 
@@ -41,6 +43,269 @@ jobs:
               assert cnt == 1, f"{path_str}: expected 1 match, got {cnt}"
               p.write_text(txt.replace(old, new, 1), encoding="utf-8")
 
+          # 1. Pre-v79 (Hexagon v73/v75) GroupNorm f16 accumulator fix (fixes black/solid-colour DiT output)
+          replace_once(
+              "app/src/main/cpp/3rdparty/stable-diffusion.cpp/ggml/src/ggml-hexagon/htp/groupnorm-ops.c",
+              '    for (; i + 1u < nvec; i += 2u) {\n'
+              '        const HVX_VectorPair p0 = hvx_vec_f16_to_f32(hvx_vmemu(src + (size_t) i * 64u));\n'
+              '        const HVX_VectorPair p1 = hvx_vec_f16_to_f32(hvx_vmemu(src + (size_t) (i + 1u) * 64u));\n'
+              '        const HVX_Vector x0 = Q6_V_lo_W(p0);\n'
+              '        const HVX_Vector x1 = Q6_V_hi_W(p0);\n'
+              '        const HVX_Vector x2 = Q6_V_lo_W(p1);\n'
+              '        const HVX_Vector x3 = Q6_V_hi_W(p1);\n'
+              '        acc->sum[0] = hvx_vec_add_f32_f32(acc->sum[0], x0);\n'
+              '        acc->sum[1] = hvx_vec_add_f32_f32(acc->sum[1], x1);\n'
+              '        acc->sum[2] = hvx_vec_add_f32_f32(acc->sum[2], x2);\n'
+              '        acc->sum[3] = hvx_vec_add_f32_f32(acc->sum[3], x3);\n'
+              '        acc->square[0] = hvx_vec_add_f32_f32(acc->square[0], hvx_vec_mul_f32_f32(x0, x0));\n'
+              '        acc->square[1] = hvx_vec_add_f32_f32(acc->square[1], hvx_vec_mul_f32_f32(x1, x1));\n'
+              '        acc->square[2] = hvx_vec_add_f32_f32(acc->square[2], hvx_vec_mul_f32_f32(x2, x2));\n'
+              '        acc->square[3] = hvx_vec_add_f32_f32(acc->square[3], hvx_vec_mul_f32_f32(x3, x3));\n'
+              '    }\n'
+              '    if (i < nvec) {\n'
+              '        const HVX_VectorPair p = hvx_vec_f16_to_f32(hvx_vmemu(src + (size_t) i * 64u));\n'
+              '        const HVX_Vector x0 = Q6_V_lo_W(p);\n'
+              '        const HVX_Vector x1 = Q6_V_hi_W(p);\n'
+              '        acc->sum[0] = hvx_vec_add_f32_f32(acc->sum[0], x0);\n'
+              '        acc->sum[1] = hvx_vec_add_f32_f32(acc->sum[1], x1);\n'
+              '        acc->square[0] = hvx_vec_add_f32_f32(acc->square[0], hvx_vec_mul_f32_f32(x0, x0));\n'
+              '        acc->square[1] = hvx_vec_add_f32_f32(acc->square[1], hvx_vec_mul_f32_f32(x1, x1));\n'
+              '    }\n\n'
+              '    const uint32_t tail = n % 64u;\n'
+              '    if (tail) {\n'
+              '        HVX_Vector x = hvx_vmemu(src + (size_t) nvec * 64u);\n'
+              '        x = Q6_V_vmux_QVV(Q6_Q_vsetq2_R(tail * sizeof(__fp16)), x, Q6_V_vzero());\n'
+              '        const HVX_VectorPair p = hvx_vec_f16_to_f32(x);\n'
+              '        const HVX_Vector x0 = Q6_V_lo_W(p);\n'
+              '        const HVX_Vector x1 = Q6_V_hi_W(p);\n'
+              '        acc->sum[0] = hvx_vec_add_f32_f32(acc->sum[0], x0);\n'
+              '        acc->sum[1] = hvx_vec_add_f32_f32(acc->sum[1], x1);\n'
+              '        acc->square[0] = hvx_vec_add_f32_f32(acc->square[0], hvx_vec_mul_f32_f32(x0, x0));\n'
+              '        acc->square[1] = hvx_vec_add_f32_f32(acc->square[1], hvx_vec_mul_f32_f32(x1, x1));\n'
+              '    }',
+              '    for (; i + 1u < nvec; i += 2u) {\n'
+              '        const HVX_VectorPair p0 = hvx_vec_f16_to_f32(hvx_vmemu(src + (size_t) i * 64u));\n'
+              '        const HVX_VectorPair p1 = hvx_vec_f16_to_f32(hvx_vmemu(src + (size_t) (i + 1u) * 64u));\n'
+              '        group_norm_accumulate_vector(acc, 0, Q6_V_lo_W(p0));\n'
+              '        group_norm_accumulate_vector(acc, 1, Q6_V_hi_W(p0));\n'
+              '        group_norm_accumulate_vector(acc, 2, Q6_V_lo_W(p1));\n'
+              '        group_norm_accumulate_vector(acc, 3, Q6_V_hi_W(p1));\n'
+              '    }\n'
+              '    if (i < nvec) {\n'
+              '        const HVX_VectorPair p = hvx_vec_f16_to_f32(hvx_vmemu(src + (size_t) i * 64u));\n'
+              '        group_norm_accumulate_vector(acc, 0, Q6_V_lo_W(p));\n'
+              '        group_norm_accumulate_vector(acc, 1, Q6_V_hi_W(p));\n'
+              '    }\n\n'
+              '    const uint32_t tail = n % 64u;\n'
+              '    if (tail) {\n'
+              '        HVX_Vector x = hvx_vmemu(src + (size_t) nvec * 64u);\n'
+              '        x = Q6_V_vmux_QVV(Q6_Q_vsetq2_R(tail * sizeof(__fp16)), x, Q6_V_vzero());\n'
+              '        const HVX_VectorPair p = hvx_vec_f16_to_f32(x);\n'
+              '        group_norm_accumulate_vector(acc, 0, Q6_V_lo_W(p));\n'
+              '        group_norm_accumulate_vector(acc, 1, Q6_V_hi_W(p));\n'
+              '    }',
+          )
+
+          # 2. Measure single-device HTP vmem (v73/v75) and expose ggml_backend_hexagon_dev_get_vmem
+          hex_cpp = "app/src/main/cpp/3rdparty/stable-diffusion.cpp/ggml/src/ggml-hexagon/ggml-hexagon.cpp"
+          replace_once(
+              hex_cpp,
+              'static size_t opt_vmem    = HTP_OP_MAX_VMEM_DEFAULT;  // max available va space for buffer mappings',
+              'static size_t opt_vmem    = HTP_OP_MAX_VMEM_DEFAULT;  // max available va space for buffer mappings\n'
+              'static size_t opt_vmem_cap = HTP_OP_MAX_VMEM_DEFAULT; // upper bound when opt_vmem == 0 (measure)',
+          )
+          replace_once(
+              hex_cpp,
+              'static size_t ggml_hexagon_measure_max_vmem(ggml_hexagon_session *sess) {\n'
+              '    // Allocate a bunch pinned buffers till failure.\n'
+              '    // This is kind of expensive but handy for figuring out exactly how much we can mmap on a specific device.\n'
+              '    // Typically we\'re going to allocate all/most of these buffers anyway for the model weights.\n\n'
+              '    std::vector<ggml_hexagon_shared_buffer *> sbufs;\n\n'
+              '    const size_t MiB = 1024 * 1024;\n'
+              '    const size_t GiB = MiB  * 1024;\n\n'
+              '    size_t vmem = 0;\n'
+              '    size_t step = 256u * MiB;\n\n'
+              '    try {\n'
+              '        sbufs.push_back(new ggml_hexagon_shared_buffer(sess, GiB, true)); vmem += GiB;\n'
+              '        sbufs.push_back(new ggml_hexagon_shared_buffer(sess, GiB, true)); vmem += GiB;\n'
+              '        sbufs.push_back(new ggml_hexagon_shared_buffer(sess, GiB, true)); vmem += GiB;\n\n'
+              '        while (1) {\n'
+              '            sbufs.push_back(new ggml_hexagon_shared_buffer(sess, step, true));\n'
+              '            vmem += step;\n'
+              '        }\n'
+              '    } catch (...) { }\n\n'
+              '    for (auto b : sbufs) { delete b; }\n\n'
+              '    return vmem - step; // backoff to account for overhead from internal mappings\n'
+              '}',
+              'static size_t ggml_hexagon_measure_max_vmem(ggml_hexagon_session *sess, size_t cap) {\n'
+              '    std::vector<ggml_hexagon_shared_buffer *> sbufs;\n'
+              '    const size_t MiB  = 1024 * 1024;\n'
+              '    const size_t step = 256u * MiB;\n'
+              '    size_t vmem      = 0;\n'
+              '    bool   hit_limit = false;\n'
+              '    try {\n'
+              '        while (vmem < cap) {\n'
+              '            const size_t size = std::min(step, cap - vmem);\n'
+              '            sbufs.push_back(new ggml_hexagon_shared_buffer(sess, size, true));\n'
+              '            vmem += size;\n'
+              '        }\n'
+              '    } catch (...) {\n'
+              '        hit_limit = true;\n'
+              '    }\n'
+              '    for (auto b : sbufs) { delete b; }\n'
+              '    if (!hit_limit) return vmem;\n'
+              '    return vmem > step ? vmem - step : 0;\n'
+              '}',
+          )
+          replace_once(
+              hex_cpp,
+              '    if (!opt_vmem) {\n'
+              '        opt_vmem = ggml_hexagon_measure_max_vmem(this);\n'
+              '        GGML_LOG_INFO("ggml-hex: %s measured max vmem %zu\\n", this->c_name(), opt_vmem);\n'
+              '    }',
+              '    if (!opt_vmem) {\n'
+              '        opt_vmem = ggml_hexagon_measure_max_vmem(this, opt_vmem_cap);\n'
+              '        GGML_LOG_INFO("ggml-hex: %s measured max vmem %zu (cap %zu)\\n", this->c_name(), opt_vmem, opt_vmem_cap);\n'
+              '        if (!opt_vmem) {\n'
+              '            GGML_LOG_ERROR("ggml-hex: %s vmem measurement failed, assuming %zu\\n", this->c_name(), opt_vmem_cap);\n'
+              '            opt_vmem = opt_vmem_cap;\n'
+              '        }\n'
+              '    }',
+          )
+          replace_once(
+              hex_cpp,
+              'static void * ggml_backend_hexagon_get_proc_address(ggml_backend_reg_t reg, const char * name) {\n'
+              '    GGML_UNUSED(reg);',
+              'static bool ggml_backend_hexagon_dev_get_vmem(ggml_backend_dev_t dev, int * arch, size_t * max_vmem) {\n'
+              '    try {\n'
+              '        auto * dev_ctx = static_cast<ggml_backend_hexagon_device_context *>(dev->context);\n'
+              '        auto * sess    = dev_ctx->session();\n'
+              '        *arch          = opt_arch;\n'
+              '        *max_vmem      = sess->max_vmem;\n'
+              '        return true;\n'
+              '    } catch (const std::exception & e) {\n'
+              '        GGML_LOG_ERROR("ggml-hex: get_vmem failed: %s\\n", e.what());\n'
+              '    } catch (...) {\n'
+              '    }\n'
+              '    return false;\n'
+              '}\n\n'
+              'static void * ggml_backend_hexagon_get_proc_address(ggml_backend_reg_t reg, const char * name) {\n'
+              '    GGML_UNUSED(reg);\n'
+              '    if (strcmp(name, "ggml_backend_hexagon_dev_get_vmem") == 0) {\n'
+              '        return (void *) ggml_backend_hexagon_dev_get_vmem;\n'
+              '    }',
+          )
+          replace_once(
+              hex_cpp,
+              '    // Update vmem default\n'
+              '    opt_vmem = opt_arch >= 75 ? HTP_OP_MAX_VMEM_DEFAULT : 3000 * MiB;',
+              '    opt_vmem_cap = opt_arch >= 75 ? HTP_OP_MAX_VMEM_DEFAULT : 3000 * MiB;\n'
+              '    opt_vmem     = opt_arch >= 75 ? HTP_OP_MAX_VMEM_DEFAULT : 0;',
+          )
+          replace_once(
+              hex_cpp,
+              '    // Resolve domain info for all configured devices\n'
+              '    ggml_hexagon_discover_devices();',
+              '    if (!str_vmem && opt_ndev == 1) {\n'
+              '        opt_vmem = 0;\n'
+              '    }\n\n'
+              '    // Resolve domain info for all configured devices\n'
+              '    ggml_hexagon_discover_devices();',
+          )
+
+          # 3. Qwen Image 2.1 DiT per-block graph cuts for --max-vram streaming
+          replace_once(
+              "app/src/main/cpp/3rdparty/stable-diffusion.cpp/src/model/diffusion/qwen_image_2_1.hpp",
+              '            for (int i = 0; i < config.num_layers; ++i) {\n'
+              '                auto block = std::dynamic_pointer_cast<QwenImage21TransformerBlock>(blocks["transformer_blocks." + std::to_string(i)]);\n'
+              '                joint      = block->forward(ctx, joint, mod, pe, token_indices, zero_shift, layout, masks);\n'
+              '            }',
+              '            sd::ggml_graph_cut::mark_graph_cut(time, "qwen_image_2_1.prelude", "time");\n'
+              '            sd::ggml_graph_cut::mark_graph_cut(modulation, "qwen_image_2_1.prelude", "modulation");\n'
+              '            sd::ggml_graph_cut::mark_graph_cut(joint, "qwen_image_2_1.prelude", "joint");\n'
+              '            for (int i = 0; i < config.num_layers; ++i) {\n'
+              '                auto block = std::dynamic_pointer_cast<QwenImage21TransformerBlock>(blocks["transformer_blocks." + std::to_string(i)]);\n'
+              '                joint      = block->forward(ctx, joint, mod, pe, token_indices, zero_shift, layout, masks);\n'
+              '                sd::ggml_graph_cut::mark_graph_cut(joint, "qwen_image_2_1.transformer_blocks." + std::to_string(i), "joint");\n'
+              '            }',
+          )
+
+          # 4. DitEngine.cpp: automatic single-device HTP max_vram budgeting + all=disk + VAE tiling
+          replace_once(
+              "app/src/main/cpp/dit/DitEngine.cpp",
+              '#include <algorithm>\n'
+              '#include <cstdlib>\n'
+              '#include <cstring>\n'
+              '#include <limits>\n'
+              '#include <mutex>\n'
+              '#include <string>\n'
+              '#include <vector>\n\n'
+              '#include "stable-diffusion.h"',
+              '#include <algorithm>\n'
+              '#include <cmath>\n'
+              '#include <cstdio>\n'
+              '#include <cstdlib>\n'
+              '#include <cstring>\n'
+              '#include <filesystem>\n'
+              '#include <limits>\n'
+              '#include <mutex>\n'
+              '#include <string>\n'
+              '#include <vector>\n\n'
+              '#include "ggml-backend.h"\n'
+              '#include "stable-diffusion.h"',
+          )
+          replace_once(
+              "app/src/main/cpp/dit/DitEngine.cpp",
+              'dit_ctx *engine_create(const dit_ctx_params *params) {',
+              'namespace {\n'
+              'constexpr size_t kMiB = 1024 * 1024;\n'
+              'constexpr size_t kHtpBudgetHeadroom = 256 * kMiB;\n'
+              'constexpr size_t kDitComputeReserve = 1024 * kMiB;\n\n'
+              'struct HtpAutoBudget {\n'
+              '  std::string max_vram;\n'
+              '  bool params_disk = false;\n'
+              '};\n\n'
+              'std::string diffusion_device_name(const char *backend) {\n'
+              '  const std::string spec = backend ? backend : "";\n'
+              '  const std::string key = "diffusion=";\n'
+              '  size_t pos = spec.find(key);\n'
+              '  if (pos == std::string::npos) return "HTP0";\n'
+              '  pos += key.size();\n'
+              '  const size_t end = spec.find(\',\', pos);\n'
+              '  return spec.substr(pos, end == std::string::npos ? std::string::npos : end - pos);\n'
+              '}\n\n'
+              'bool htp_auto_budget(const dit_ctx_params *params, HtpAutoBudget *out) {\n'
+              '  const std::string dev_name = diffusion_device_name(params->backend);\n'
+              '  ggml_backend_dev_t dev = ggml_backend_dev_by_name(dev_name.c_str());\n'
+              '  if (!dev) return false;\n'
+              '  if (ggml_backend_reg_dev_count(ggml_backend_dev_backend_reg(dev)) >= 2) return false;\n'
+              '  using get_vmem_fn = bool (*)(ggml_backend_dev_t, int *, size_t *);\n'
+              '  auto get_vmem = reinterpret_cast<get_vmem_fn>(ggml_backend_reg_get_proc_address(\n'
+              '      ggml_backend_dev_backend_reg(dev), "ggml_backend_hexagon_dev_get_vmem"));\n'
+              '  int arch = 0;\n'
+              '  size_t vmem = 0;\n'
+              '  if (!get_vmem || !get_vmem(dev, &arch, &vmem)) return false;\n'
+              '  if (vmem <= kHtpBudgetHeadroom) return false;\n'
+              '  const size_t budget = vmem - kHtpBudgetHeadroom;\n'
+              '  const double gib = std::floor(budget / (1024.0 * kMiB) * 1000.0) / 1000.0;\n'
+              '  char buf[32];\n'
+              '  std::snprintf(buf, sizeof(buf), "%.3f", gib);\n'
+              '  out->max_vram = buf;\n'
+              '  std::error_code ec;\n'
+              '  const auto dit_bytes = std::filesystem::file_size(params->diffusion_model_path, ec);\n'
+              '  out->params_disk = ec || dit_bytes + kDitComputeReserve > budget;\n'
+              '  char msg[256];\n'
+              '  std::snprintf(msg, sizeof(msg),\n'
+              '                "%s v%d maps %zu MiB: max_vram %s GiB, DiT %llu MiB -> %s\\n",\n'
+              '                dev_name.c_str(), arch, vmem / kMiB, out->max_vram.c_str(),\n'
+              '                ec ? 0ull : static_cast<unsigned long long>(dit_bytes / kMiB),\n'
+              '                out->params_disk ? "params all=disk (streamed)" : "params kept");\n'
+              '  forward_log(SD_LOG_INFO, msg, nullptr);\n'
+              '  return true;\n'
+              '}\n'
+              '}  // namespace\n\n'
+              'dit_ctx *engine_create(const dit_ctx_params *params) {',
+          )
           replace_once(
               "app/src/main/cpp/dit/DitEngine.cpp",
               '  sd_params.disable_prefetch = false;\n'
@@ -52,13 +317,16 @@ jobs:
               '      lowram_env && (std::strcmp(lowram_env, "1") == 0 || std::strcmp(lowram_env, "true") == 0);\n'
               '  sd_params.disable_prefetch = dit_lowram;\n'
               '  if (params->backend && params->backend[0]) sd_params.backend = params->backend;\n'
-              '  if (dit_lowram) {\n'
-              '    sd_params.params_backend = "all=disk";\n'
-              '  } else if (params->params_backend && params->params_backend[0]) {\n'
+              '  if (params->params_backend && params->params_backend[0])\n'
               '    sd_params.params_backend = params->params_backend;\n'
+              '  HtpAutoBudget auto_budget;\n'
+              '  if (htp_auto_budget(params, &auto_budget)) {\n'
+              '    sd_params.max_vram = auto_budget.max_vram.c_str();\n'
+              '    if (auto_budget.params_disk || dit_lowram) sd_params.params_backend = "all=disk";\n'
+              '  } else if (dit_lowram) {\n'
+              '    sd_params.params_backend = "all=disk";\n'
               '  }',
           )
-
           replace_once(
               "app/src/main/cpp/dit/DitEngine.cpp",
               '  if (params->vae_tile_size > 0) {\n'
@@ -84,6 +352,32 @@ jobs:
               '  }',
           )
 
+          # 5. dit/CMakeLists.txt: already applied patches above, add ggml/include, build htp-v73 & htp-v75
+          replace_once(
+              "app/src/main/cpp/dit/CMakeLists.txt",
+              'apply_local_patch("${CMAKE_CURRENT_SOURCE_DIR}/stable-diffusion.cpp.patch" "${SDCPP_DIR}")\n'
+              'apply_local_patch("${CMAKE_CURRENT_SOURCE_DIR}/ggml.patch" "${SDCPP_DIR}/ggml")',
+              '# patches already applied prior to CMake configure',
+          )
+          replace_once(
+              "app/src/main/cpp/dit/CMakeLists.txt",
+              'target_include_directories(dit_engine PRIVATE\n'
+              '    "${CMAKE_CURRENT_SOURCE_DIR}/../include"\n'
+              '    "${SDCPP_DIR}/include"\n'
+              ')',
+              'target_include_directories(dit_engine PRIVATE\n'
+              '    "${CMAKE_CURRENT_SOURCE_DIR}/../include"\n'
+              '    "${SDCPP_DIR}/include"\n'
+              '    "${SDCPP_DIR}/ggml/include"\n'
+              ')',
+          )
+          replace_once(
+              "app/src/main/cpp/dit/CMakeLists.txt",
+              'foreach(htp_version v73 v75 v79 v81 v85)',
+              'foreach(htp_version v73 v75)',
+          )
+
+          # 6. Kotlin & Gradle fixes for Lenovo Y700 Gen 3 (SM8650-AB, 16GB RAM)
           pathlib.Path("app/src/main/java/io/github/xororz/localdream/data/DitEngine.kt").write_text(
               textwrap.dedent("""\
                   package io.github.xororz.localdream.data
@@ -265,7 +559,7 @@ jobs:
               '<string name="anima_seq_dit_hint">Only with Anima low RAM mode: never keep both DiT halves in memory at the same time. Enable this if you have 12GB RAM but Anima low RAM mode still cannot run. Slower per step.</string>',
               '<string name="anima_seq_dit_hint">Only with Anima low RAM mode: never keep both DiT halves in memory at the same time. Enable this if you have 12GB RAM but Anima low RAM mode still cannot run. Slower per step.</string>\n'
               '    <string name="dit_lowram">DiT low RAM mode</string>\n'
-              '    <string name="dit_lowram_hint">Stream all DiT components from disk, disable prefetch, and tile VAE above 512px. Recommended on 16GB RAM / Snapdragon 8 Gen 3 devices.</string>',
+              '    <string name="dit_lowram_hint">Auto-size HTP vmem budget, stream DiT from disk, disable prefetch, and tile VAE above 512px. Recommended on Snapdragon 8 Gen 3 (Y700 Gen 3).</string>',
           )
 
           replace_once(
@@ -273,13 +567,13 @@ jobs:
               '<string name="anima_seq_dit_hint">Anima 저메모리 모드에서만 적용: DiT의 두 부분을 동시에 메모리에 두지 않습니다. RAM이 12GB인데도 Anima 저메모리 모드가 실행되지 않으면 활성화하세요. 스텝마다 느려집니다.</string>',
               '<string name="anima_seq_dit_hint">Anima 저메모리 모드에서만 적용: DiT의 두 부분을 동시에 메모리에 두지 않습니다. RAM이 12GB인데도 Anima 저메모리 모드가 실행되지 않으면 활성화하세요. 스텝마다 느려집니다.</string>\n'
               '    <string name="dit_lowram">DiT 저메모리 모드</string>\n'
-              '    <string name="dit_lowram_hint">DiT 모델 전용: 전체 디스크 스트리밍(all=disk), 프리페치 비활성화, 512px 초과 VAE 타일링을 적용합니다. 16GB RAM / 스냅드래곤 8 Gen 3(Y700 3세대) 권장.</string>',
+              '    <string name="dit_lowram_hint">HTP 메모리 자동 분할, 디스크 스트리밍, 프리페치 비활성화, 512px 초과 VAE 타일링을 적용합니다. 스냅드래곤 8 Gen 3(Y700 3세대) 권장.</string>',
           )
 
           replace_once(
               "app/build.gradle.kts",
               '        versionCode = 74\n        versionName = "3.0.0-alpha.8"',
-              '        versionCode = 75\n        versionName = "3.0.0-alpha.8-y700-fix.1"',
+              '        versionCode = 76\n        versionName = "3.0.0-alpha.8-y700-fix.2"',
           )
 
           replace_once(
@@ -320,16 +614,17 @@ jobs:
           print("PATCH_OK")
           PYEOF
 
-      - name: Rebuild libdit_engine.so with Snapdragon Hexagon Toolchain
+      - name: Rebuild libdit_engine.so and patched HTP v73/v75 skels
         run: |
           docker run --rm --platform linux/amd64 -v "$PWD:/work" -w /work ghcr.io/snapdragon-toolchain/arm64-android:v0.8 bash -lc '
             set -e
             git config --global --add safe.directory "*"
-            export HEXAGON_SDK_ROOT="${HEXAGON_SDK_ROOT:-$(find /opt -maxdepth 3 -type d -iname "*hexagon*" | head -n 1)}"
-            export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-${ANDROID_NDK:-$(find /opt / -maxdepth 4 -type d -iname "*ndk*" 2>/dev/null | head -n 1)}}"
+            export HEXAGON_SDK_ROOT="${HEXAGON_SDK_ROOT:-$(ls -d /opt/hexagon/*/ 2>/dev/null | sort -V | tail -1)}"
+            export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-${ANDROID_NDK:-$(ls -d /opt/android-ndk-*/ 2>/dev/null | sort -V | tail -1)}}"
+            export HEXAGON_SDK_ROOT="${HEXAGON_SDK_ROOT%/}"
+            export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT%/}"
             echo "HEXAGON_SDK_ROOT=$HEXAGON_SDK_ROOT ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
             cd app/src/main/cpp/dit
-            sed -i "/add_dependencies(dit_engine htp-/d" CMakeLists.txt
             cmake -B build/android -G Ninja \
               -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
               -DANDROID_ABI=arm64-v8a \
@@ -341,6 +636,9 @@ jobs:
               -DCMAKE_POLICY_VERSION_MINIMUM=3.10
             cmake --build build/android --target dit_engine -j "$(nproc)"
             cp build/android/lib/arm64-v8a/libdit_engine.so ../../jniLibs/arm64-v8a/
+            cp build/android/sdcpp/ggml/src/ggml-hexagon/libggml-htp-v73.so ../../assets/ditlibs/
+            cp build/android/sdcpp/ggml/src/ggml-hexagon/libggml-htp-v75.so ../../assets/ditlibs/
+            ls -la ../../jniLibs/arm64-v8a/libdit_engine.so ../../assets/ditlibs/libggml-htp-v75.so
           '
 
       - name: Set up JDK 17
@@ -354,6 +652,7 @@ jobs:
           keytool -genkey -v -keystore app/debug.keystore -storepass android \
             -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
             -validity 10000 -dname "CN=LocalDream Debug,O=LocalDream,C=KR"
+
       - name: Clean temporary build files and accept Android SDK licenses
         run: |
           sudo rm -rf release.apk /tmp/apk_extract app/src/main/cpp/dit/build
@@ -375,6 +674,6 @@ jobs:
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LocalDream-Y700-DiT-Fix-APK
+          name: LocalDream-Y700-DiT-Fix-v2-APK
           path: app/build/outputs/apk/basic/debug/*.apk
           if-no-files-found: error
