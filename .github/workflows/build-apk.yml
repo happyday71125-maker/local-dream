@@ -329,10 +329,6 @@ jobs:
             export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-${ANDROID_NDK:-$(find /opt / -maxdepth 4 -type d -iname "*ndk*" 2>/dev/null | head -n 1)}}"
             echo "HEXAGON_SDK_ROOT=$HEXAGON_SDK_ROOT ANDROID_NDK_ROOT=$ANDROID_NDK_ROOT"
             cd app/src/main/cpp/dit
-            if ! find "$HEXAGON_SDK_ROOT" -maxdepth 4 -name "*toolv21*" | grep -q .; then
-              sed -i "s/toolv21_/toolv19_/g" ggml.patch
-              sed -i "/build_htp_skel(v85)/d" ggml.patch
-            fi
             sed -i "/add_dependencies(dit_engine htp-/d" CMakeLists.txt
             cmake -B build/android -G Ninja \
               -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_ROOT/build/cmake/android.toolchain.cmake" \
