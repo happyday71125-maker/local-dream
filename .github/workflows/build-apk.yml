@@ -275,6 +275,7 @@ jobs:
               '  return spec.substr(pos, end == std::string::npos ? std::string::npos : end - pos);\n'
               '}\n\n'
               'bool htp_auto_budget(const dit_ctx_params *params, HtpAutoBudget *out) {\n'
+              '  if (ggml_backend_dev_count() == 0) { ggml_backend_load_all(); }\n'
               '  const std::string dev_name = diffusion_device_name(params->backend);\n'
               '  ggml_backend_dev_t dev = ggml_backend_dev_by_name(dev_name.c_str());\n'
               '  if (!dev) return false;\n'
@@ -320,35 +321,27 @@ jobs:
               '  if (params->params_backend && params->params_backend[0])\n'
               '    sd_params.params_backend = params->params_backend;\n'
               '  HtpAutoBudget auto_budget;\n'
+              '  std::string backend_override;\n'
               '  if (htp_auto_budget(params, &auto_budget)) {\n'
               '    sd_params.max_vram = auto_budget.max_vram.c_str();\n'
               '    if (auto_budget.params_disk || dit_lowram) sd_params.params_backend = "all=disk";\n'
+              '    if (!sd_params.backend || !std::strstr(sd_params.backend, "vae=")) {\n'
+              '      if (sd_params.backend && sd_params.backend[0]) {\n'
+              '        if (std::strchr(sd_params.backend, \'=\')) {\n'
+              '          backend_override = std::string(sd_params.backend) + ",vae=CPU";\n'
+              '        } else {\n'
+              '          backend_override = std::string("all=") + sd_params.backend + ",vae=CPU";\n'
+              '        }\n'
+              '      } else {\n'
+              '        backend_override = "all=HTP0,vae=CPU";\n'
+              '      }\n'
+              '      sd_params.backend = backend_override.c_str();\n'
+              '      sd_params.vae_conv_direct = false;\n'
+              '      const std::string vae_msg = "Y700/HTP-v75 fix: routing VAE to CPU (" + backend_override + ")\\n";\n'
+              '      forward_log(SD_LOG_INFO, vae_msg.c_str(), nullptr);\n'
+              '    }\n'
               '  } else if (dit_lowram) {\n'
               '    sd_params.params_backend = "all=disk";\n'
-              '  }',
-          )
-          replace_once(
-              "app/src/main/cpp/dit/DitEngine.cpp",
-              '  if (params->vae_tile_size > 0) {\n'
-              '    gen.vae_tiling_params.enabled = true;\n'
-              '    gen.vae_tiling_params.tile_size_x = params->vae_tile_size;\n'
-              '    gen.vae_tiling_params.tile_size_y = params->vae_tile_size;\n'
-              '    gen.vae_tiling_params.target_overlap = params->vae_tile_overlap;\n'
-              '  }',
-              '  const char *lowram_gen_env = std::getenv("LOCALDREAM_DIT_LOWRAM");\n'
-              '  const bool dit_lowram_gen =\n'
-              '      lowram_gen_env &&\n'
-              '      (std::strcmp(lowram_gen_env, "1") == 0 || std::strcmp(lowram_gen_env, "true") == 0);\n'
-              '  if (params->vae_tile_size > 0) {\n'
-              '    gen.vae_tiling_params.enabled = true;\n'
-              '    gen.vae_tiling_params.tile_size_x = params->vae_tile_size;\n'
-              '    gen.vae_tiling_params.tile_size_y = params->vae_tile_size;\n'
-              '    gen.vae_tiling_params.target_overlap = params->vae_tile_overlap;\n'
-              '  } else if (dit_lowram_gen && static_cast<long>(params->width) * params->height > 512L * 512L) {\n'
-              '    gen.vae_tiling_params.enabled = true;\n'
-              '    gen.vae_tiling_params.tile_size_x = 64;\n'
-              '    gen.vae_tiling_params.tile_size_y = 64;\n'
-              '    gen.vae_tiling_params.target_overlap = 0.25f;\n'
               '  }',
           )
 
@@ -573,7 +566,7 @@ jobs:
           replace_once(
               "app/build.gradle.kts",
               '        versionCode = 74\n        versionName = "3.0.0-alpha.8"',
-              '        versionCode = 76\n        versionName = "3.0.0-alpha.8-y700-fix.2"',
+              '        versionCode = 77\n        versionName = "3.0.0-alpha.8-y700-fix.3"',
           )
 
           replace_once(
@@ -674,6 +667,6 @@ jobs:
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LocalDream-Y700-DiT-Fix-v2-APK
+          name: LocalDream-Y700-DiT-Fix-v3-APK
           path: app/build/outputs/apk/basic/debug/*.apk
           if-no-files-found: error
