@@ -229,6 +229,107 @@ jobs:
               '                sd::ggml_graph_cut::mark_graph_cut(joint, "qwen_image_2_1.transformer_blocks." + std::to_string(i), "joint");\n'
               '            }',
           )
+          # 3b. FLUX.3 Image Klein per-block graph cuts for --max-vram streaming (6B DiT > 2.83 GiB single HTP0 vmem)
+          replace_once(
+              "app/src/main/cpp/3rdparty/stable-diffusion.cpp/src/model/diffusion/flux3.hpp",
+              '#include "model/diffusion/flux.hpp"',
+              '#include "core/ggml_graph_cut.h"\n'
+              '#include "model/diffusion/flux.hpp"',
+          )
+          replace_once(
+              "app/src/main/cpp/3rdparty/stable-diffusion.cpp/src/model/diffusion/flux3.hpp",
+              '            if (config.flow_map) {\n'
+              '                auto ref_time = std::dynamic_pointer_cast<Flux::MLPEmbedder>(blocks["ref_time_in"]);\n'
+              '                auto ref_vec  = ref_time->forward(ctx, ggml_ext_timestep_embedding(gc, target, 256, 10000, 1000.f));\n'
+              '                image_vec     = ggml_add(gc, image_vec, ref_vec);\n'
+              '                clean_vec     = ggml_add(gc, clean_vec, ref_vec);\n'
+              '            }\n'
+              '            std::vector<std::string> modes{"image"};\n'
+              '            std::vector<ggml_tensor*> inputs{DiT::patchify(gc, image, 1, 1)};\n'
+              '            if (reference) {\n'
+              '                modes.push_back("image_cond");\n'
+              '                inputs.push_back(reference);\n'
+              '            }\n'
+              '            modes.push_back("txt");\n'
+              '            inputs.push_back(text);\n'
+              '            std::vector<Flux::ModulationOut> single_mods;\n'
+              '            std::vector<int64_t> lengths;\n'
+              '            ggml_tensor* joint = nullptr;\n'
+              '            int64_t offset     = 0;\n'
+              '            for (size_t m = 0; m < modes.size(); ++m) {\n'
+              '                const auto& mode = modes[m];\n'
+              '                auto vec         = m == 0 ? image_vec : clean_vec;\n'
+              '                auto early       = std::dynamic_pointer_cast<Flux::Modulation>(blocks["early_stream_modulations." + mode])->forward(ctx, vec)[0];\n'
+              '                single_mods.push_back(std::dynamic_pointer_cast<Flux::Modulation>(blocks["single_stream_modulations." + mode])->forward(ctx, vec)[0]);\n'
+              '                lengths.push_back(inputs[m]->ne[1]);\n'
+              '                auto h                 = std::dynamic_pointer_cast<Linear>(blocks[mode == "txt" ? "txt_in" : "emb_in." + mode])->forward(ctx, inputs[m]);\n'
+              '                auto mode_pe           = ggml_view_4d(gc, pe, 2, 2, 64, lengths.back(), pe->nb[1], pe->nb[2], pe->nb[3], offset * pe->nb[3]);\n'
+              '                const std::string base = mode == "txt" ? "txt_mode_blocks." : "content_mode_blocks." + mode + ".";\n'
+              '                for (int i = 0; i < config.depth; ++i) {\n'
+              '                    h = std::dynamic_pointer_cast<Block>(blocks[base + std::to_string(i)])->forward(ctx, h, mode_pe, {early}, {lengths.back()});\n'
+              '                }\n'
+              '                joint = joint ? ggml_concat(gc, joint, h, 1) : h;\n'
+              '                offset += lengths.back();\n'
+              '            }\n'
+              '            for (int i = 0; i < config.single_depth; ++i) {\n'
+              '                joint = std::dynamic_pointer_cast<Block>(blocks["single_blocks." + std::to_string(i)])->forward(ctx, joint, pe, single_mods, lengths);\n'
+              '            }',
+              '            if (config.flow_map) {\n'
+              '                auto ref_time = std::dynamic_pointer_cast<Flux::MLPEmbedder>(blocks["ref_time_in"]);\n'
+              '                auto ref_vec  = ref_time->forward(ctx, ggml_ext_timestep_embedding(gc, target, 256, 10000, 1000.f));\n'
+              '                image_vec     = ggml_add(gc, image_vec, ref_vec);\n'
+              '                clean_vec     = ggml_add(gc, clean_vec, ref_vec);\n'
+              '            }\n'
+              '            sd::ggml_graph_cut::mark_graph_cut(image_vec, "flux3.prelude", "image_vec");\n'
+              '            sd::ggml_graph_cut::mark_graph_cut(clean_vec, "flux3.prelude", "clean_vec");\n'
+              '            std::vector<std::string> modes{"image"};\n'
+              '            std::vector<ggml_tensor*> inputs{DiT::patchify(gc, image, 1, 1)};\n'
+              '            if (reference) {\n'
+              '                modes.push_back("image_cond");\n'
+              '                inputs.push_back(reference);\n'
+              '            }\n'
+              '            modes.push_back("txt");\n'
+              '            inputs.push_back(text);\n'
+              '            std::vector<Flux::ModulationOut> single_mods;\n'
+              '            std::vector<int64_t> lengths;\n'
+              '            ggml_tensor* joint = nullptr;\n'
+              '            int64_t offset     = 0;\n'
+              '            for (size_t m = 0; m < modes.size(); ++m) {\n'
+              '                const auto& mode = modes[m];\n'
+              '                auto vec         = m == 0 ? image_vec : clean_vec;\n'
+              '                auto early       = std::dynamic_pointer_cast<Flux::Modulation>(blocks["early_stream_modulations." + mode])->forward(ctx, vec)[0];\n'
+              '                single_mods.push_back(std::dynamic_pointer_cast<Flux::Modulation>(blocks["single_stream_modulations." + mode])->forward(ctx, vec)[0]);\n'
+              '                lengths.push_back(inputs[m]->ne[1]);\n'
+              '                auto h                 = std::dynamic_pointer_cast<Linear>(blocks[mode == "txt" ? "txt_in" : "emb_in." + mode])->forward(ctx, inputs[m]);\n'
+              '                sd::ggml_graph_cut::mark_graph_cut(early.shift->view_src, "flux3." + mode + ".prelude", "early_mod");\n'
+              '                sd::ggml_graph_cut::mark_graph_cut(single_mods.back().shift->view_src, "flux3." + mode + ".prelude", "single_mod");\n'
+              '                sd::ggml_graph_cut::mark_graph_cut(h, "flux3." + mode + ".prelude", "h");\n'
+              '                auto mode_pe           = ggml_view_4d(gc, pe, 2, 2, 64, lengths.back(), pe->nb[1], pe->nb[2], pe->nb[3], offset * pe->nb[3]);\n'
+              '                const std::string base = mode == "txt" ? "txt_mode_blocks." : "content_mode_blocks." + mode + ".";\n'
+              '                for (int i = 0; i < config.depth; ++i) {\n'
+              '                    h = std::dynamic_pointer_cast<Block>(blocks[base + std::to_string(i)])->forward(ctx, h, mode_pe, {early}, {lengths.back()});\n'
+              '                    sd::ggml_graph_cut::mark_graph_cut(h, "flux3." + base + std::to_string(i), "h");\n'
+              '                }\n'
+              '                joint = joint ? ggml_concat(gc, joint, h, 1) : h;\n'
+              '                if (m > 0) {\n'
+              '                    sd::ggml_graph_cut::mark_graph_cut(joint, "flux3.join." + mode, "joint");\n'
+              '                }\n'
+              '                offset += lengths.back();\n'
+              '            }\n'
+              '            for (int i = 0; i < config.single_depth; ++i) {\n'
+              '                joint = std::dynamic_pointer_cast<Block>(blocks["single_blocks." + std::to_string(i)])->forward(ctx, joint, pe, single_mods, lengths);\n'
+              '                sd::ggml_graph_cut::mark_graph_cut(joint, "flux3.single_blocks." + std::to_string(i), "joint");\n'
+              '            }',
+          )
+
+          # 3c. Z-Image Turbo: fix duplicate "z_image.prelude" cut group name after refiner blocks
+          replace_once(
+              "app/src/main/cpp/3rdparty/stable-diffusion.cpp/src/model/diffusion/z_image.hpp",
+              '            auto txt_img = ggml_concat(ctx->ggml_ctx, txt, img, 1);  // [N, n_txt_token + n_txt_pad_token + n_img_token + n_img_pad_token, hidden_size]\n'
+              '            sd::ggml_graph_cut::mark_graph_cut(txt_img, "z_image.prelude", "txt_img");',
+              '            auto txt_img = ggml_concat(ctx->ggml_ctx, txt, img, 1);  // [N, n_txt_token + n_txt_pad_token + n_img_token + n_img_pad_token, hidden_size]\n'
+              '            sd::ggml_graph_cut::mark_graph_cut(txt_img, "z_image.join", "txt_img");',
+          )
 
           # 4. DitEngine.cpp: automatic single-device HTP max_vram budgeting + all=disk + VAE tiling
           replace_once(
@@ -566,7 +667,7 @@ jobs:
           replace_once(
               "app/build.gradle.kts",
               '        versionCode = 74\n        versionName = "3.0.0-alpha.8"',
-              '        versionCode = 77\n        versionName = "3.0.0-alpha.8-y700-fix.3"',
+              '        versionCode = 78\n        versionName = "3.0.0-alpha.8-y700-fix.4"',
           )
 
           replace_once(
@@ -667,6 +768,6 @@ jobs:
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LocalDream-Y700-DiT-Fix-v3-APK
+          name: LocalDream-Y700-DiT-Fix-v4-APK
           path: app/build/outputs/apk/basic/debug/*.apk
           if-no-files-found: error
