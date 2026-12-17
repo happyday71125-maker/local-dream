@@ -43,6 +43,113 @@ jobs:
               assert cnt == 1, f"{path_str}: expected 1 match, got {cnt}"
               p.write_text(txt.replace(old, new, 1), encoding="utf-8")
 
+          # 0. Fix Hexagon v73 (Snapdragon 8 Gen 2 / Idea Tab Gen 2) 16-bit 2D DMA stride overflow crash (0x0000002e at flux.double_blocks.0)
+          dma_h = "app/src/main/cpp/3rdparty/stable-diffusion.cpp/ggml/src/ggml-hexagon/htp/dma-queue.h"
+          replace_once(
+              dma_h,
+              '#include <hexagon_types.h>\n'
+              '#include <stdbool.h>\n'
+              '#include <stdint.h>\n'
+              '#include "hex-utils.h"',
+              '#include <hexagon_types.h>\n'
+              '#include <stdbool.h>\n'
+              '#include <stdint.h>\n'
+              '#include <string.h>\n'
+              '#include "hex-utils.h"',
+          )
+          replace_once(
+              dma_h,
+              '#if __HVX_ARCH__ < 75\n\n'
+              '// Overflow-safe DMA push: all 2d descriptor fields (row_size, nrows, src_stride, dst_stride) are 16-bit, max 65535.\n'
+              '// This version transparently handles values that exceed the 16-bit limit and submits chained DMA transtions.\n\n'
+              '#define DMA_MAX_FIELD_VAL 65535u\n\n'
+              'static inline bool dma_queue_push(dma_queue *q, dma_ptr dptr, size_t dst_stride, size_t src_stride, size_t row_size, size_t nrows) {\n'
+              '    // Fast path: everything fits in 16 bits\n'
+              '    if (nrows == 0 || __builtin_expect(\n'
+              '            row_size   <= DMA_MAX_FIELD_VAL &&\n'
+              '            nrows      <= DMA_MAX_FIELD_VAL &&\n'
+              '            src_stride <= DMA_MAX_FIELD_VAL &&\n'
+              '            dst_stride <= DMA_MAX_FIELD_VAL, 1)) {\n'
+              '        return dma_queue_push_single_2d(q, dptr, dst_stride, src_stride, row_size, nrows);\n'
+              '    }\n\n'
+              '    // Contiguous block\n'
+              '    // Use 1d DMA mode which supports sizes up to 24-bits (16MB)\n'
+              '    if (nrows == 1 || (row_size == src_stride && row_size == dst_stride)) {\n'
+              '        size_t total = row_size * nrows;\n'
+              '        return dma_queue_push_single_1d(q, dptr, total);\n'
+              '    }\n\n'
+              '    // Stride overflow - fall back to row-by-row.\n'
+              '    {\n'
+              '        const uint8_t *src = (const uint8_t *) dptr.src;\n'
+              '        uint8_t       *dst = (uint8_t *)       dptr.dst;\n'
+              '        size_t r = 0;\n'
+              '        while (r + 1 < nrows) {\n'
+              '            dma_ptr p = dma_make_ptr(dst + r * dst_stride, src + r * src_stride);\n'
+              '            if (!dma_queue_push_single_1d(q, p, row_size)) {\n'
+              '                dma_queue_flush(q);\n'
+              '            } else {\n'
+              '                r++;\n'
+              '            }\n'
+              '        }\n'
+              '        dma_queue_flush(q);\n'
+              '        dma_ptr p = dma_make_ptr(dst + r * dst_stride, src + r * src_stride);\n'
+              '        return dma_queue_push_single_1d(q, p, row_size);\n'
+              '    }\n'
+              '}',
+              '#if __HVX_ARCH__ < 75\n\n'
+              '#define DMA_MAX_FIELD_VAL 65535u\n'
+              '#define DMA_MAX_1D_SIZE   0xFFFFFFu\n\n'
+              'static inline void dma_queue_wait_inflight(dma_queue * q) {\n'
+              '    dma_ring * r = q->ring;\n'
+              '    for (uint32_t i = r->pop_idx; i != r->push_idx; i = (i + 1) & r->idx_mask) {\n'
+              '        volatile dma_descriptor_2d * desc = &r->desc[i];\n'
+              '        while (!desc->done) {\n'
+              '            dmpoll();\n'
+              '        }\n'
+              '    }\n'
+              '}\n\n'
+              'static inline bool dma_queue_push_cpu_copy(dma_queue * q, dma_ptr dptr, size_t dst_stride, size_t src_stride,\n'
+              '                                           size_t row_size, size_t nrows) {\n'
+              '    dma_ring * r = q->ring;\n'
+              '    if (((r->push_idx + 1) & r->idx_mask) == r->pop_idx) {\n'
+              '        return false;\n'
+              '    }\n\n'
+              '    dma_queue_wait_inflight(q);\n\n'
+              '    const uint8_t * src     = (const uint8_t *) dptr.src;\n'
+              '    uint8_t *       dst     = (uint8_t *) dptr.dst;\n'
+              '    const bool      src_ddr = !dma_is_vtcm(q, src);\n'
+              '    const bool      dst_ddr = !dma_is_vtcm(q, dst);\n\n'
+              '    for (size_t i = 0; i < nrows; i++) {\n'
+              '        const uint8_t * s = src + i * src_stride;\n'
+              '        uint8_t *       d = dst + i * dst_stride;\n'
+              '        if (src_ddr) {\n'
+              '            hex_l2flush((void *) s, row_size);\n'
+              '        }\n'
+              '        memcpy(d, s, row_size);\n'
+              '        if (dst_ddr) {\n'
+              '            hex_l2flush(d, row_size);\n'
+              '        }\n'
+              '    }\n\n'
+              '    return dma_queue_push_single_2d(q, dptr, 0, 0, 0, 0);\n'
+              '}\n\n'
+              'static inline bool dma_queue_push(dma_queue *q, dma_ptr dptr, size_t dst_stride, size_t src_stride, size_t row_size, size_t nrows) {\n'
+              '    if (nrows == 0 || __builtin_expect(\n'
+              '            row_size   <= DMA_MAX_FIELD_VAL &&\n'
+              '            nrows      <= DMA_MAX_FIELD_VAL &&\n'
+              '            src_stride <= DMA_MAX_FIELD_VAL &&\n'
+              '            dst_stride <= DMA_MAX_FIELD_VAL, 1)) {\n'
+              '        return dma_queue_push_single_2d(q, dptr, dst_stride, src_stride, row_size, nrows);\n'
+              '    }\n\n'
+              '    if (nrows == 1 || (row_size == src_stride && row_size == dst_stride)) {\n'
+              '        const size_t total = row_size * nrows;\n'
+              '        if (total <= DMA_MAX_1D_SIZE) {\n'
+              '            return dma_queue_push_single_1d(q, dptr, total);\n'
+              '        }\n'
+              '    }\n\n'
+              '    return dma_queue_push_cpu_copy(q, dptr, dst_stride, src_stride, row_size, nrows);\n'
+              '}',
+          )
+
           # 1. Pre-v79 (Hexagon v73/v75) GroupNorm f16 accumulator fix (fixes black/solid-colour DiT output)
           replace_once(
               "app/src/main/cpp/3rdparty/stable-diffusion.cpp/ggml/src/ggml-hexagon/htp/groupnorm-ops.c",
@@ -488,7 +595,7 @@ jobs:
                       private const val FIRST_SUPPORTED_PART_NUMBER = 8550
                       private const val FIRST_V79_PART_NUMBER = 8750
                       private const val LOW_RAM_THRESHOLD_BYTES = 18L * 1024L * 1024L * 1024L
-                      private val SM_PART_REGEX = Regex("SM(\\\\d{4})")
+                      private val SM_PART_REGEX = Regex("(?:SM|QCS|QCM)(\\\\d{4})")
 
                       private fun partNumber(): Int {
                           if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return 0
@@ -531,6 +638,12 @@ jobs:
               '    val raw = Build.SOC_MODEL.trim().uppercase()\n'
               '    return QUALCOMM_SOC_REGEX.find(raw)?.value ?: raw\n'
               '}',
+          )
+
+          replace_once(
+              "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
+              'private const val RUNTIME_VERSION = "qnn_2_51_0_260929"',
+              'private const val RUNTIME_VERSION = "qnn_2_51_0_260929_fix5"',
           )
 
           replace_once(
@@ -667,7 +780,7 @@ jobs:
           replace_once(
               "app/build.gradle.kts",
               '        versionCode = 74\n        versionName = "3.0.0-alpha.8"',
-              '        versionCode = 78\n        versionName = "3.0.0-alpha.8-y700-fix.4"',
+              '        versionCode = 79\n        versionName = "3.0.0-alpha.8-y700-fix.5"',
           )
 
           replace_once(
@@ -768,6 +881,6 @@ jobs:
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LocalDream-Y700-DiT-Fix-v4-APK
+          name: LocalDream-Y700-DiT-Fix-v5-APK
           path: app/build/outputs/apk/basic/debug/*.apk
           if-no-files-found: error
