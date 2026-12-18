@@ -820,6 +820,8 @@ jobs:
           )
           print("PATCH_OK")
           PYEOF
+          git show "$GITHUB_SHA:.github/apply_fix6.py" > /tmp/apply_fix6.py
+          python3 /tmp/apply_fix6.py
 
       - name: Rebuild libdit_engine.so and patched HTP v73/v75 skels
         run: |
@@ -856,9 +858,7 @@ jobs:
 
       - name: Generate debug keystore
         run: |
-          keytool -genkey -v -keystore app/debug.keystore -storepass android \
-            -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 \
-            -validity 10000 -dname "CN=LocalDream Debug,O=LocalDream,C=KR"
+          echo "MIIEYgIBAzCCBAwGCSqGSIb3DQEHAaCCA/0EggP5MIID9TCCATwGCSqGSIb3DQEHAaCCAS0EggEpMIIBJTCCASEGCyqGSIb3DQEMCgECoIG9MIG6MGYGCSqGSIb3DQEFDTBZMDgGCSqGSIb3DQEFDDArBBTxX+/xONQP+N557ZZjUE0f9PCCXgICJxACASAwDAYIKoZIhvcNAgkFADAdBglghkgBZQMEASoEEC0psh/WIwxkuIvZhq0hl18EUBwdyLV4TczN5jfcPhjLH8yldG7wJEuMHly8FepTS45TKwTBijefSaZ6UxXbOjzVPktf0TrPzGxYtAHy+2/nD4mtqEsAHmTPX2KdrnuYAcbhMVIwLQYJKoZIhvcNAQkUMSAeHgBhAG4AZAByAG8AaQBkAGQAZQBiAHUAZwBrAGUAeTAhBgkqhkiG9w0BCRUxFAQSVGltZSAxNzk3NTU2NzkwMjY3MIICsQYJKoZIhvcNAQcGoIICojCCAp4CAQAwggKXBgkqhkiG9w0BBwEwZgYJKoZIhvcNAQUNMFkwOAYJKoZIhvcNAQUMMCsEFKJT7COb/+DBcyvkWxWeQUHaGtKfAgInEAIBIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQD7MfQvmWlc6MYDWm8k2i0oCCAiD83+Dbpw/0Mkz9Uaep1h/ZVITcDK8bjXu/5E2G4rO3vs6cXpI6VuCxaXZW51Awu1YFy+eb7zYhao+KxEdLlHbX2Z6ZB/nzeOvSQ+cRZMXQGJca0vB0hFbI/RWneiwqoy+OjxJlcGI4Oj9ILd2YN0QeTU6Aavubaz1pdhKwkfAYdgyd5FQW4Y7vAoik1B8mJF+KWTlAZRFAwyeZFwS92LgbylyOHhXwUY4QOb9xTI7pjHxnD0iGhVfmb9hQOsPGsAt2lD+qV/qP+GyXja4HdSXw4Sxy8gQdsp3JHh1P1IdRo8Yd6vqTnxaSCioXXOfi7HCx8Bm49Te1NrlI8lr1ZBLD5/yD0CrKE70q5eqq27zwnTv6ITYWOpsA6Lgy5KMYuZWJeeRtlBbh9T7cGA0jD6k/nSr2BT66ehyerO3lcsE88+uSC3wQ6GXRVeDTXX3TUm2D+yh6YGDbyuSss5m+UkJMmZWJA2u861F8RlLJOOHOs3Z+5Nu2ZLqz3xGZwjOYCbieHbAqjSSvUG0EPnSN2G1fLzxLHqR/Lj4OVFMNs+Ay2pSxQsCPZaXVYdLR4jNBJFtQiV7qAv30zwzyqaPd8eq+mqr3eC+mQLdlNk97gfogQLDjk4q2XAsODQDGOVx+eNquO9rXC8g+K+ggis+4ic6zh2jn4EzyF8RiZBLhLqWCG4Wn5A0yIdMzuQtQ90kiSp+4R7AVTK9OqpYNUmleoEulME0wMTANBglghkgBZQMEAgEFAAQga/u+8qh+y6PB1/08rCtk9dV5vFt9w/yuwyNXe9QtQE8EFFWTHnXchErkZzYi41Kp/SLZegZkAgInEA==" | base64 -d > app/debug.keystore
 
       - name: Clean temporary build files and accept Android SDK licenses
         run: |
@@ -881,6 +881,6 @@ jobs:
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LocalDream-Y700-DiT-Fix-v5-APK
+          name: LocalDream-Y700-DiT-Fix-v6-APK
           path: app/build/outputs/apk/basic/debug/*.apk
           if-no-files-found: error
