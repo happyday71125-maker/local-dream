@@ -194,6 +194,27 @@ replace_once(
 dit_cpp = "app/src/main/cpp/dit/DitEngine.cpp"
 replace_once(
     dit_cpp,
+    "#include <string>\n#include <vector>",
+    "#include <string>\n#include <thread>\n#include <vector>",
+)
+replace_once(
+    dit_cpp,
+    "  int preview_interval = 0;\n};",
+    "  int preview_interval = 0;\n  bool has_hmx_fp16 = true;\n};",
+)
+replace_once(
+    dit_cpp,
+    "  sd_params.n_threads = params->n_threads > 0 ? params->n_threads : 4;",
+    "  sd_params.n_threads = params->n_threads > 0 ? params->n_threads : 4;\n"
+    '  const char *threads_env = std::getenv("LOCALDREAM_DIT_THREADS");\n'
+    "  const int user_threads = threads_env ? std::atoi(threads_env) : 0;\n"
+    "  const int max_hw_threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()));\n"
+    "  if (user_threads > 0) {\n"
+    "    sd_params.n_threads = std::clamp(user_threads, 1, max_hw_threads);\n"
+    "  }",
+)
+replace_once(
+    dit_cpp,
     "struct HtpAutoBudget {\n  std::string max_vram;\n  bool params_disk = false;\n};",
     "struct HtpAutoBudget {\n  std::string max_vram;\n  bool params_disk = false;\n  bool has_hmx_fp16 = true;\n};\n\n"
     "std::string rewrite_vae_to_cpu(const char *backend) {\n"
@@ -245,10 +266,39 @@ replace_once(
     "    if (!auto_budget.has_hmx_fp16) {\n"
     "      backend_override = rewrite_vae_to_cpu(sd_params.backend);\n"
     "      sd_params.backend = backend_override.c_str();\n"
-    "      sd_params.vae_conv_direct = false;\n"
-    '      const std::string vae_msg = "INT8-only HMX SoC: routing VAE to CPU (" + backend_override + ")\\n";\n'
+    "      sd_params.vae_conv_direct = true;\n"
+    "      if (user_threads <= 0 && max_hw_threads >= 6 && sd_params.n_threads < 6) {\n"
+    "        sd_params.n_threads = std::min(6, max_hw_threads - 2);\n"
+    "      }\n"
+    '      const std::string vae_msg = "INT8-only HMX SoC: routing VAE to CPU (" + backend_override + ", direct_conv=1, threads=" + std::to_string(sd_params.n_threads) + (user_threads > 0 ? ", user" : ", auto") + ")\\n";\n'
     "      forward_log(SD_LOG_INFO, vae_msg.c_str(), nullptr);\n"
     "    }",
+)
+
+replace_once(
+    dit_cpp,
+    "  auto *ctx = new dit_ctx();\n  ctx->kind = params->kind;",
+    "  auto *ctx = new dit_ctx();\n  ctx->kind = params->kind;\n  ctx->has_hmx_fp16 = auto_budget.has_hmx_fp16;",
+)
+replace_once(
+    dit_cpp,
+    "  if (params->vae_tile_size > 0) {\n"
+    "    gen.vae_tiling_params.enabled = true;\n"
+    "    gen.vae_tiling_params.tile_size_x = params->vae_tile_size;\n"
+    "    gen.vae_tiling_params.tile_size_y = params->vae_tile_size;\n"
+    "    gen.vae_tiling_params.target_overlap = params->vae_tile_overlap;\n"
+    "  }",
+    "  if (params->vae_tile_size > 0) {\n"
+    "    gen.vae_tiling_params.enabled = true;\n"
+    "    gen.vae_tiling_params.tile_size_x = params->vae_tile_size;\n"
+    "    gen.vae_tiling_params.tile_size_y = params->vae_tile_size;\n"
+    "    gen.vae_tiling_params.target_overlap = params->vae_tile_overlap;\n"
+    "  } else if (!ctx->has_hmx_fp16 && static_cast<long>(params->width) * params->height > 512L * 512L) {\n"
+    "    gen.vae_tiling_params.enabled = true;\n"
+    "    gen.vae_tiling_params.tile_size_x = 64;\n"
+    "    gen.vae_tiling_params.tile_size_y = 64;\n"
+    "    gen.vae_tiling_params.target_overlap = 0.25f;\n"
+    "  }",
 )
 
 # 4. Android 15/16 16KB ELF page alignment + SoC & Manifest & Version compatibility
@@ -285,12 +335,115 @@ replace_once(
 replace_once(
     "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
     'private const val RUNTIME_VERSION = "qnn_2_51_0_260929_fix5"',
-    'private const val RUNTIME_VERSION = "qnn_2_51_0_260929_fix6"',
+    'private const val RUNTIME_VERSION = "qnn_2_51_0_260929_fix7"',
 )
 replace_once(
     "app/build.gradle.kts",
     '        targetSdk = 36\n        versionCode = 79\n        versionName = "3.0.0-alpha.8-y700-fix.5"',
-    '        targetSdk = 37\n        versionCode = 80\n        versionName = "3.0.0-alpha.8-y700-fix.6"',
+    '        targetSdk = 37\n        versionCode = 81\n        versionName = "3.0.0-alpha.8-y700-fix.7"',
 )
 
-print("FIX6_PATCH_OK")
+# 5. User-configurable DiT CPU thread count slider in Settings (for multitasking)
+replace_once(
+    "app/src/main/res/values/strings.xml",
+    '    <string name="dit_lowram_hint">',
+    '    <string name="dit_cpu_threads">DiT CPU threads</string>\n'
+    '    <string name="dit_cpu_threads_auto">Auto (recommended: adapts to device)</string>\n'
+    '    <string name="dit_cpu_threads_manual">%1$d / %2$d threads (lower for smoother multitasking)</string>\n'
+    '    <string name="dit_lowram_hint">',
+)
+replace_once(
+    "app/src/main/res/values-ko/strings.xml",
+    '    <string name="dit_lowram_hint">',
+    '    <string name="dit_cpu_threads">DiT CPU 스레드 수</string>\n'
+    '    <string name="dit_cpu_threads_auto">자동 (권장: 기기에 맞춰 자동 조절)</string>\n'
+    '    <string name="dit_cpu_threads_manual">%1$d / %2$d 스레드 (낮출수록 다중 작업이 쾌적함)</string>\n'
+    '    <string name="dit_lowram_hint">',
+)
+replace_once(
+    "app/src/main/java/io/github/xororz/localdream/ui/screens/ModelListScreen.kt",
+    """                                SwitchSettingRow(
+                                    title = stringResource(R.string.dit_lowram),
+                                    description = stringResource(R.string.dit_lowram_hint),
+                                    checked = ditLowRam,
+                                    onCheckedChange = {
+                                        ditLowRam = it
+                                        preferences.edit { putBoolean("dit_lowram", it) }
+                                    },
+                                )""",
+    """                                SwitchSettingRow(
+                                    title = stringResource(R.string.dit_lowram),
+                                    description = stringResource(R.string.dit_lowram_hint),
+                                    checked = ditLowRam,
+                                    onCheckedChange = {
+                                        ditLowRam = it
+                                        preferences.edit { putBoolean("dit_lowram", it) }
+                                    },
+                                )
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                ) {
+                                    val maxCores = remember {
+                                        Runtime.getRuntime().availableProcessors().coerceIn(2, 12)
+                                    }
+                                    var ditThreads by remember {
+                                        mutableFloatStateOf(
+                                            preferences.getInt("dit_cpu_threads", 0)
+                                                .coerceIn(0, maxCores)
+                                                .toFloat(),
+                                        )
+                                    }
+                                    val threadCount = (ditThreads + 0.5f).toInt()
+                                    Text(
+                                        text = stringResource(R.string.dit_cpu_threads),
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(
+                                        text = if (threadCount == 0) {
+                                            stringResource(R.string.dit_cpu_threads_auto)
+                                        } else {
+                                            stringResource(R.string.dit_cpu_threads_manual, threadCount, maxCores)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Slider(
+                                        value = ditThreads,
+                                        onValueChange = {
+                                            ditThreads = it
+                                            preferences.edit {
+                                                putInt("dit_cpu_threads", (it + 0.5f).toInt())
+                                            }
+                                        },
+                                        valueRange = 0f..maxCores.toFloat(),
+                                        steps = (maxCores - 1).coerceAtLeast(0),
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }""",
+)
+replace_once(
+    "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
+    "        val ditLowRam: Boolean = false,\n    )",
+    "        val ditLowRam: Boolean = false,\n        val ditCpuThreads: Int = 0,\n    )",
+)
+replace_once(
+    "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
+    "        return BackendConfig(modelId, backendType, width, height, listenOnAll, ditLowRam)",
+    '        val ditCpuThreads = if (isDitBackend(backendType)) prefs.getInt("dit_cpu_threads", 0) else 0\n'
+    "        return BackendConfig(modelId, backendType, width, height, listenOnAll, ditLowRam, ditCpuThreads)",
+)
+replace_once(
+    "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
+    "            val env = mutableMapOf<String, String>()",
+    "            val env = mutableMapOf<String, String>()\n"
+    '            if (ditEngineDir != null && config.ditCpuThreads > 0) {\n'
+    '                env["LOCALDREAM_DIT_THREADS"] = config.ditCpuThreads.toString()\n'
+    "            }",
+)
+
+print("FIX7_PATCH_OK")
