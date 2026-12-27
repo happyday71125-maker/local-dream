@@ -512,11 +512,6 @@ replace_once(
 )
 replace_once(
     "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
-    '                if (config.ditLowRam) {\n                    command += "--dit_lowram"\n                }',
-    '                if (config.ditLowRam || config.ditSocMode == "8gen3") {\n                    command += "--dit_lowram"\n                }',
-)
-replace_once(
-    "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
     "            val env = mutableMapOf<String, String>()",
     "            val env = mutableMapOf<String, String>()\n"
     "            if (ditEngineDir != null) {\n"
