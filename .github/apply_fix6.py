@@ -335,12 +335,12 @@ replace_once(
 replace_once(
     "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
     'private const val RUNTIME_VERSION = "qnn_2_51_0_260929_fix5"',
-    'private const val RUNTIME_VERSION = "qnn_2_51_0_260929_fix7"',
+    'private const val RUNTIME_VERSION = "qnn_2_51_0_260929_fix8"',
 )
 replace_once(
     "app/build.gradle.kts",
     '        targetSdk = 36\n        versionCode = 79\n        versionName = "3.0.0-alpha.8-y700-fix.5"',
-    '        targetSdk = 37\n        versionCode = 81\n        versionName = "3.0.0-alpha.8-y700-fix.7"',
+    '        targetSdk = 37\n        versionCode = 82\n        versionName = "3.0.0-alpha.8-y700-fix.8"',
 )
 
 # 5. User-configurable DiT CPU thread count slider in Settings (for multitasking)
@@ -350,6 +350,13 @@ replace_once(
     '    <string name="dit_cpu_threads">DiT CPU threads</string>\n'
     '    <string name="dit_cpu_threads_auto">Auto (recommended: adapts to device)</string>\n'
     '    <string name="dit_cpu_threads_manual">%1$d / %2$d threads (lower for smoother multitasking)</string>\n'
+    '    <string name="dit_soc_mode">DiT device preset</string>\n'
+    '    <string name="dit_soc_mode_auto">Auto</string>\n'
+    '    <string name="dit_soc_mode_8gen3">8 Gen 3</string>\n'
+    '    <string name="dit_soc_mode_8sgen4">8s Gen 4</string>\n'
+    '    <string name="dit_soc_mode_auto_hint">Auto-detects FP16 HMX support and optimal memory settings.</string>\n'
+    '    <string name="dit_soc_mode_8gen3_hint">Snapdragon 8 Gen 3 (Y700 Gen 3): full FP16+INT8 HMX with disk streaming &amp; 512px+ tiling.</string>\n'
+    '    <string name="dit_soc_mode_8sgen4_hint">Snapdragon 8s Gen 4 (Idea Tab Gen 2): INT8 HMX ConvRot + CPU direct-conv tiled VAE.</string>\n'
     '    <string name="dit_lowram_hint">',
 )
 replace_once(
@@ -358,6 +365,13 @@ replace_once(
     '    <string name="dit_cpu_threads">DiT CPU 스레드 수</string>\n'
     '    <string name="dit_cpu_threads_auto">자동 (권장: 기기에 맞춰 자동 조절)</string>\n'
     '    <string name="dit_cpu_threads_manual">%1$d / %2$d 스레드 (낮출수록 다중 작업이 쾌적함)</string>\n'
+    '    <string name="dit_soc_mode">DiT 기기 최적화 모드</string>\n'
+    '    <string name="dit_soc_mode_auto">자동</string>\n'
+    '    <string name="dit_soc_mode_8gen3">스냅 8 Gen 3</string>\n'
+    '    <string name="dit_soc_mode_8sgen4">스냅 8s Gen 4</string>\n'
+    '    <string name="dit_soc_mode_auto_hint">하드웨어 FP16 HMX 지원 여부와 메모리 설정을 자동으로 감지합니다.</string>\n'
+    '    <string name="dit_soc_mode_8gen3_hint">스냅드래곤 8 Gen 3 (Y700 3세대): 풀 FP16+INT8 HMX + 디스크 스트리밍 및 512px+ 타일링 적용.</string>\n'
+    '    <string name="dit_soc_mode_8sgen4_hint">스냅드래곤 8s Gen 4 (아이디어탭 젠2): INT8 전용 HMX + CPU 직접합성곱 타일링 VAE 적용.</string>\n'
     '    <string name="dit_lowram_hint">',
 )
 replace_once(
@@ -424,26 +438,101 @@ replace_once(
                                         steps = (maxCores - 1).coerceAtLeast(0),
                                         modifier = Modifier.fillMaxWidth(),
                                     )
+                                }
+                                HorizontalDivider(
+                                    modifier = Modifier.padding(horizontal = 16.dp),
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                ) {
+                                    var ditSocMode by remember {
+                                        mutableStateOf(
+                                            preferences.getString("dit_soc_mode", "auto") ?: "auto",
+                                        )
+                                    }
+                                    Text(
+                                        text = stringResource(R.string.dit_soc_mode),
+                                        style = MaterialTheme.typography.titleSmall,
+                                    )
+                                    Text(
+                                        text = when (ditSocMode) {
+                                            "8gen3" -> stringResource(R.string.dit_soc_mode_8gen3_hint)
+                                            "8sgen4" -> stringResource(R.string.dit_soc_mode_8sgen4_hint)
+                                            else -> stringResource(R.string.dit_soc_mode_auto_hint)
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 8.dp),
+                                    ) {
+                                        FilterChip(
+                                            selected = ditSocMode == "auto",
+                                            onClick = {
+                                                ditSocMode = "auto"
+                                                preferences.edit { putString("dit_soc_mode", "auto") }
+                                            },
+                                            label = { Text(stringResource(R.string.dit_soc_mode_auto)) },
+                                        )
+                                        FilterChip(
+                                            selected = ditSocMode == "8gen3",
+                                            onClick = {
+                                                ditSocMode = "8gen3"
+                                                preferences.edit { putString("dit_soc_mode", "8gen3") }
+                                            },
+                                            label = { Text(stringResource(R.string.dit_soc_mode_8gen3)) },
+                                        )
+                                        FilterChip(
+                                            selected = ditSocMode == "8sgen4",
+                                            onClick = {
+                                                ditSocMode = "8sgen4"
+                                                preferences.edit { putString("dit_soc_mode", "8sgen4") }
+                                            },
+                                            label = { Text(stringResource(R.string.dit_soc_mode_8sgen4)) },
+                                        )
+                                    }
                                 }""",
 )
 replace_once(
     "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
     "        val ditLowRam: Boolean = false,\n    )",
-    "        val ditLowRam: Boolean = false,\n        val ditCpuThreads: Int = 0,\n    )",
+    '        val ditLowRam: Boolean = false,\n        val ditCpuThreads: Int = 0,\n        val ditSocMode: String = "auto",\n    )',
 )
 replace_once(
     "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
     "        return BackendConfig(modelId, backendType, width, height, listenOnAll, ditLowRam)",
     '        val ditCpuThreads = if (isDitBackend(backendType)) prefs.getInt("dit_cpu_threads", 0) else 0\n'
-    "        return BackendConfig(modelId, backendType, width, height, listenOnAll, ditLowRam, ditCpuThreads)",
+    '        val ditSocMode = if (isDitBackend(backendType)) (prefs.getString("dit_soc_mode", "auto") ?: "auto") else "auto"\n'
+    "        return BackendConfig(modelId, backendType, width, height, listenOnAll, ditLowRam, ditCpuThreads, ditSocMode)",
+)
+replace_once(
+    "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
+    '                if (config.ditLowRam) {\n                    command += "--dit_lowram"\n                }',
+    '                if (config.ditLowRam || config.ditSocMode == "8gen3") {\n                    command += "--dit_lowram"\n                }',
 )
 replace_once(
     "app/src/main/java/io/github/xororz/localdream/service/BackendService.kt",
     "            val env = mutableMapOf<String, String>()",
     "            val env = mutableMapOf<String, String>()\n"
-    '            if (ditEngineDir != null && config.ditCpuThreads > 0) {\n'
-    '                env["LOCALDREAM_DIT_THREADS"] = config.ditCpuThreads.toString()\n'
+    "            if (ditEngineDir != null) {\n"
+    "                if (config.ditCpuThreads > 0) {\n"
+    '                    env["LOCALDREAM_DIT_THREADS"] = config.ditCpuThreads.toString()\n'
+    "                }\n"
+    "                when (config.ditSocMode) {\n"
+    '                    "8gen3" -> {\n'
+    '                        env["GGML_HEXAGON_HMX_FP16"] = "1"\n'
+    '                        env["LOCALDREAM_DIT_LOWRAM"] = "1"\n'
+    "                    }\n"
+    '                    "8sgen4" -> {\n'
+    '                        env["GGML_HEXAGON_HMX_FP16"] = "0"\n'
+    "                    }\n"
+    "                }\n"
     "            }",
 )
 
-print("FIX7_PATCH_OK")
+print("FIX8_PATCH_OK")
